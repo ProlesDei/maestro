@@ -383,7 +383,9 @@ else
 	case $last in *" at "*) K=$(awk '{print $1}' <<<"${last#* at }"); [[ $K =~ ^[0-9a-f]{40}$ ]] || K= ;; *) K= ;; esac
 	# rounds_left: review Kickbacks left before a NO-GO must escalate.
 	# Two, less one per sha review kicked back at; after its latest
-	# round-cap escalation, one, less those since.
+	# round-cap escalation, one, less those since. Kickbacks that name
+	# no sha still count, so a loop can't hide, but share one key: at
+	# most one round between them.
 	rounds_left=2 seen=" "
 	while IFS= read -r l; do
 		case $l in
@@ -391,7 +393,8 @@ else
 		"Kickback: QA fail"*) ;;
 		"Kickback:"*)
 			s=$(sha_after "$l" " at ")
-			[[ -n $s && $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
+			s=${s:-none}
+			[[ $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
 			;;
 		esac
 	done <<<"$firsts"
