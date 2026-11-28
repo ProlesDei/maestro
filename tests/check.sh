@@ -63,5 +63,7 @@ for f in files:
 sys.exit(bad)
 EOF
 
+out=$(bash tests/plan-ready.sh 2>&1) || { echo "$out"; bad "tests/plan-ready.sh"; }
+
 [ "$fail" = 0 ] && echo "ok: all checks passed"
 exit "$fail"

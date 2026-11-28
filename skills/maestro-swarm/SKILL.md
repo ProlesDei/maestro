@@ -20,6 +20,7 @@ You split the work, launch the workers, check what they return, and write one re
 
 3. Set N: 3 by default, 8 at most. Say the cost before you start: workers times the expected session size.
 4. If the slices are Maestro tickets, give each worker one ticket id whose role is `engineer` or unset; a `Design:` scout is the designer's. It claims the ticket on the ticket board, as the **maestro-working-principles** skill says.
+5. Told to build every unblocked row of a build plan doc, run [plan-ready.sh](../maestro-software-engineer/scripts/plan-ready.sh) on the doc before you read the plan or any PR. If it prints `none` or exits 3, launch nothing and reply with that one line. Else each `ready` row is one slice.
 
 ## Phase B: Launch
 
