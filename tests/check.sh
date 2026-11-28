@@ -11,6 +11,7 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   echo "skip shellcheck: not installed"
 fi
+out=$(bash tests/wait-review.sh 2>&1) || { echo "$out"; bad tests/wait-review.sh; }
 
 if git ls-files -z | xargs -0 grep -lP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' 2>/dev/null; then
   bad "zero-width or bidi characters in the files above"
@@ -64,6 +65,8 @@ sys.exit(bad)
 EOF
 
 out=$(bash tests/pr-body-lint.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/pr-body-lint.sh; }
+out=$(bash tests/claim.sh 2>&1) || { echo "$out"; bad tests/claim.sh; }
+out=$(bash tests/plan-ready.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/plan-ready.sh; }
 out=$(bash tests/verdict.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/verdict.sh; }
 
 [ "$fail" = 0 ] && echo "ok: all checks passed"
