@@ -63,7 +63,8 @@ for f in files:
 sys.exit(bad)
 EOF
 
-bash tests/pr-body-lint.sh > /dev/null || bad "tests/pr-body-lint.sh: run it to see which case"
+out=$(bash tests/pr-body-lint.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/pr-body-lint.sh; }
+out=$(bash tests/verdict.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/verdict.sh; }
 
 [ "$fail" = 0 ] && echo "ok: all checks passed"
 exit "$fail"
