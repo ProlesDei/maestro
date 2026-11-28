@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Runs post-verdict.sh and merge-gate.sh in a throwaway repo with a fake gh.
+set -u
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+post=$repo/skills/maestro-working-principles/scripts/post-verdict.sh
+gate=$repo/skills/maestro-qa-lead/scripts/merge-gate.sh
+s=$(mktemp -d)
+trap 'rm -rf "$s"' EXIT
+fail=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; sed 's/^/     /' "$s/out" "$s/err"; fail=1; }
+
+mkdir "$s/bin" "$s/t" && git init -q "$s/t"
+cat >"$s/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+d=$FAKE_GH jqf=. args=()
+while [ $# -gt 0 ]; do
+	case $1 in --jq) jqf=$2; shift 2 ;; *) args+=("$1"); shift ;; esac
+done
+set -- "${args[@]}"
+echo "$*" >>"$d/calls"
+[ ! -e "$d/down" ] || exit 1
+case "$1 $2" in
+"pr view") jq -r "$jqf" "$d/pr.json" ;;
+"repo view") jq -r "$jqf" <<<'{"defaultBranchRef":{"name":"main"}}' ;;
+"api user") jq -r "$jqf" <<<'{"login":"bot"}' ;;
+"api --paginate") cat "$d/comments.json" ;;
+"pr merge") jq '.state = "MERGED" | .mergeCommit = {oid: "'"$(printf m%.0s {1..40} | tr m e)"'"}' "$d/pr.json" >"$d/x" && mv "$d/x" "$d/pr.json" ;;
+api*)
+	for a; do case $a in body=@*) cp "${a#body=@}" "$d/posted" ;; esac; done
+	jq -r "$jqf" <<<'{"id":4242}' ;;
+*) exit 1 ;;
+esac
+EOF
+chmod +x "$s/bin/gh"
+export PATH="$s/bin:$PATH" FAKE_GH=$s/gh
+
+H=$(printf a%.0s {1..40}) H2=$(printf b%.0s {1..40}) G=$(printf c%.0s {1..40})
+# pr <head> [fork] [base]: reset the fake PR and its comments.
+pr() {
+	rm -rf "$s/gh" && mkdir "$s/gh" && echo '[]' >"$s/gh/comments.json"
+	jq -n --arg h "$1" --argjson f "${2:-false}" --arg b "${3:-main}" \
+		'{state: "OPEN", headRefOid: $h, baseRefName: $b, isCrossRepository: $f, mergeCommit: null}' >"$s/gh/pr.json"
+}
+# say <association> <login> <body>: add a PR comment.
+say() {
+	jq --arg a "$1" --arg l "$2" --arg b "$3" '. + [{author_association: $a, user: {login: $l}, body: $b}]' \
+		"$s/gh/comments.json" >"$s/x" && mv "$s/x" "$s/gh/comments.json"
+}
+run() { (cd "$s/t" && "$@") >"$s/out" 2>"$s/err"; }
+posted() { [ -e "$s/gh/posted" ]; }
+merged() { grep -q '^pr merge' "$s/gh/calls" 2>/dev/null; }
+go="Review: GO at $H (PR u), tier 1, gated on $G"
+pass="QA: pass at $H (PR u), tier 1, on main at $G"
+
+pr "$H"
+printf '%s\nVerified: criteria 1\n' "$go" >"$s/note"
+if run bash "$post" 7 "$H" - <"$s/note" && [ "$(cat "$s/out")" = 4242 ] && cmp -s "$s/note" "$s/gh/posted"; then
+	ok "post: GO accepted, id printed, note posted whole"
+else bad "post: GO accepted"; fi
+
+for first in "$pass" "Kickback: 2 blockers at $H" "Kickback: QA fail at $H (PR u)" "Escalation: review at $H: round cap" "Escalation: QA at $H" "Rereview: QA at $H: needs review"; do
+	pr "$H" && echo "$first" >"$s/note"
+	if run bash "$post" 7 "$H" "$s/note" && posted; then ok "post: accepts ${first%% at *}"; else bad "post: accepts ${first%% at *}"; fi
+done
+
+pr "$H2" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note"; [ $? = 1 ] && ! posted; then ok "post: refuses a sha that isn't the PR head"; else bad "post: stale head"; fi
+if run bash "$post" --head-moved 7 "$H" "$s/note" && posted; then ok "post: --head-moved posts at the checked sha"; else bad "post: --head-moved"; fi
+
+pr "$H"
+for first in '```text' "**$go**" "  $go" "Review: GO at ${H:0:12}" "Review: GO at $H2" "Review: pass $H" ""; do
+	printf '%s\n%s\n' "$first" "$go" >"$s/note"
+	if run bash "$post" 7 "$H" "$s/note"; [ $? = 1 ] && ! posted; then ok "post: refuses first line '${first:0:20}'"; else bad "post: refuses first line '$first'"; fi
+done
+
+pr "$H" && echo "$go" >"$s/note" && touch "$s/gh/down"
+if run bash "$post" 7 "$H" "$s/note"; [ $? = 6 ] && ! posted; then ok "post: exit 6 when gh can't read"; else bad "post: gh down"; fi
+if run bash "$post" 7 "$H"; [ $? = 2 ]; then ok "post: usage"; else bad "post: usage"; fi
+
+want="gh pr merge 7 --merge --delete-branch --match-head-commit $H"
+pr "$H" && say MEMBER x "$go" && say NONE bot "$pass"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ] && ! merged; then
+	ok "gate: dry run prints the merge command"
+else bad "gate: dry run"; fi
+if run bash "$gate" 7 && [ "$(cat "$s/out")" = "$(printf e%.0s {1..40})" ] && merged; then
+	ok "gate: merges and prints the merge commit"
+else bad "gate: merges"; fi
+
+# refuse <name> <head> [fork] [base] -- <comment bodies>: gate exits 1, merges nothing.
+refuse() {
+	local name=$1; shift; pr "$1" "${2:-false}" "${3:-main}"; shift 3; shift
+	local b; for b; do say OWNER x "$b"; done
+	if run bash "$gate" 7; [ $? = 1 ] && ! merged; then ok "gate: refuses $name"; else bad "gate: refuses $name"; fi
+}
+refuse "a moved head" "$H2" false main -- "$go" "$pass"
+refuse "a missing QA pass" "$H" false main -- "$go"
+refuse "a stale review" "$H" false main -- "Review: GO at $H2 (PR u), tier 1" "$pass"
+refuse "a stale QA pass" "$H" false main -- "$go" "QA: pass at $H2 (PR u)"
+refuse "a later review kickback" "$H" false main -- "$go" "$pass" "Kickback: 1 blockers at $H"
+refuse "a later QA fail" "$H" false main -- "$go" "$pass" "Kickback: QA fail at $H (PR u)"
+refuse "a later escalation" "$H" false main -- "$go" "$pass" "Escalation: QA at $H: merge"
+refuse "a fork" "$H" true main -- "$go" "$pass"
+refuse "another base" "$H" false dev -- "$go" "$pass"
+pr "$H" && say OWNER x "$go"
+if run bash "$gate" --spec 7; [ $? = 1 ] && ! merged; then ok "gate: refuses --spec without a tier 0 GO"; else bad "gate: --spec tier 1"; fi
+pr "$H" && say OWNER x "$go" && say NONE stranger "$pass"
+if run bash "$gate" 7; [ $? = 1 ]; then ok "gate: ignores a stranger's QA pass"; else bad "gate: stranger's pass"; fi
+pr "$H" && say OWNER x "Escalation: review at $H: owner's yes" && say OWNER x "Review: GO at $H (PR u), tier 0, gated on $G"
+if run bash "$gate" --dry-run --spec 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: --spec merges a tier 0 GO with no QA"; else bad "gate: --spec"; fi
+pr "$H" && touch "$s/gh/down"
+if run bash "$gate" 7; [ $? = 6 ]; then ok "gate: exit 6 when gh can't read"; else bad "gate: gh down"; fi
+
+exit "$fail"
