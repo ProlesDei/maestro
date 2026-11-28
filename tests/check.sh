@@ -63,5 +63,7 @@ for f in files:
 sys.exit(bad)
 EOF
 
+bash tests/pr-body-lint.sh > /dev/null || bad "tests/pr-body-lint.sh: run it to see which case"
+
 [ "$fail" = 0 ] && echo "ok: all checks passed"
 exit "$fail"
