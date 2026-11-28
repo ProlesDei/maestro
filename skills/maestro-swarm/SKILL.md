@@ -45,12 +45,13 @@ You split the work, launch the workers, check what they return, and write one re
 
 Two sessions must never build the same plan row. [scripts/claim.sh](scripts/claim.sh) makes a claim on `origin` that only one session can win, with or without a ticket board:
 
-- `claim.sh claim <row>` prints `claimed <row>` and exits 0, or prints `held <row> by <holder> since <time>` and exits 1. Skip a held row. `<row>` is the row's id in lower case, such as `b5`, matching `^[a-z0-9][a-z0-9._-]*$`; anything else exits 2.
-- `claim.sh release <row>` deletes your claim and prints `released <row>`, or `free <row>` if none exists. Another holder's claim stays: it prints `held` and exits 1.
+- `claim.sh claim <row> --plan <path>` prints `claimed <row> in <plan>` and exits 0, or prints `held <row> by <holder> since <time> in <plan>` and exits 1. Skip a held row. `<row>` is the row's id in lower case, such as `b5`, matching `^[a-z0-9][a-z0-9._-]*$`; anything else, or a `<path>` that is no file, exits 2.
+- A claim is keyed by the plan's path inside the repo plus the row, so row `b5` of one plan never blocks `b5` of another. Pass the plan file the brief names, from any folder or worktree.
+- `claim.sh release <row> --plan <path>` deletes your claim and prints `released <row> in <plan>`, or `free <row> in <plan>` if none exists. Another holder's claim stays: it prints `held` and exits 1.
 - `claim.sh list` prints a `held` line for each claim, `none` if none exist, and marks one older than 24 hours `stale` with the release a person or the planner may run. Nothing deletes a claim on its own.
 - `--holder <role/hex>` names the holder; it defaults to what [holder.sh](../maestro-working-principles/scripts/holder.sh) prints in your worktree, so a ticket claim and a row claim share one holder. Exit 3 means git or `origin` failed.
 
-Claim each row before you build it, and keep the claim while its PR is open. Release it when you stop without a PR. The session that merges or closes the row's PR releases it with `--holder` set to the holder `list` shows.
+Claim each row before you build it, and keep the claim while its PR is open. Release it when you stop without a PR. The session that merges or closes the row's PR releases it with `--plan` and `--holder` set to what `list` shows.
 
 ## Phase D: Report
 
