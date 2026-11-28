@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# post-verdict.sh [--head-moved] <pr> <head-sha> <verdict-file | ->
+# Posts a review or QA note on PR <pr> as a plain comment, never a PR
+# review; - reads the note from stdin. Its first line must be bare (no
+# fence, quote or markup) and open with one of the forms the skills read,
+# naming <head-sha> in full, 40 hex:
+#   Review: GO at <sha>            Kickback: <n> blockers at <sha>
+#   Escalation: review at <sha>    QA: pass at <sha>
+#   Kickback: QA fail at <sha>     Escalation: QA at <sha>
+#   Rereview: QA at <sha>
+# The PR's head must be <head-sha>. --head-moved posts anyway after a
+# later push, for a note the skill says to post at the sha it checked.
+# Exit 0: posted, the comment id on stdout; 1: refused and nothing
+# posted: the first line has no such form, names another sha, or the PR's
+# head isn't <head-sha>; 2: usage; 6: gh couldn't read the PR or post the
+# comment, so read the PR's comments before trying again. Each but 0 and 2
+# gives its reason in one stderr line.
+set -euo pipefail
+die() { echo "post-verdict: $2" >&2; exit "$1"; }
+moved=
+if [[ ${1-} == --head-moved ]]; then moved=1; shift; fi
+[[ $# == 3 ]] || die 2 'usage: post-verdict.sh [--head-moved] <pr> <head-sha> <verdict-file | ->'
+pr=$1 head=$2 src=$3
+[[ $pr =~ ^[0-9]+$ && $head =~ ^[0-9a-f]{40}$ ]] || die 2 'bad argument: pr is a number, head-sha 40 hex'
+tmp=$(mktemp) || die 6 "couldn't make a temp file"
+trap 'rm -f "$tmp"' EXIT
+if [[ $src == - ]]; then cat >"$tmp"; else [[ -f $src ]] || die 2 "no file $src"; cat -- "$src" >"$tmp"; fi
+first=$(head -n 1 "$tmp")
+first=${first%$'\r'}
+re='^(Review: GO|Kickback: [0-9]+ blockers|Kickback: QA fail|Escalation: review|Escalation: QA|QA: pass|Rereview: QA) at ([0-9a-f]{40})([^[:alnum:]]|$)'
+[[ $first =~ $re ]] || die 1 "first line isn't a bare verdict naming a full sha: ${first:0:80}"
+[[ ${BASH_REMATCH[2]} == "$head" ]] || die 1 "first line names ${BASH_REMATCH[2]}, not $head"
+now=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) || die 6 "gh couldn't read PR $pr"
+[[ $now =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
+[[ $now == "$head" || -n $moved ]] || die 1 "PR $pr's head is $now, not $head"
+id=$(gh api "repos/{owner}/{repo}/issues/$pr/comments" -F "body=@$tmp" --jq .id) || die 6 "gh couldn't post on PR $pr"
+[[ $id =~ ^[0-9]+$ ]] || die 6 "post on PR $pr gave no comment id: ${id:0:80}"
+echo "$id"

@@ -64,5 +64,7 @@ for f in files:
 sys.exit(bad)
 EOF
 
+out=$(bash tests/verdict.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/verdict.sh; }
+
 [ "$fail" = 0 ] && echo "ok: all checks passed"
 exit "$fail"
