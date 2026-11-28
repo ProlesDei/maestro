@@ -11,6 +11,7 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   echo "skip shellcheck: not installed"
 fi
+out=$(bash tests/wait-review.sh 2>&1) || { echo "$out"; bad tests/wait-review.sh; }
 
 if git ls-files -z | xargs -0 grep -lP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' 2>/dev/null; then
   bad "zero-width or bidi characters in the files above"

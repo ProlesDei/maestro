@@ -22,7 +22,9 @@
 #     only when it is a fail that tested, at a sha in H's history: then
 #     mode=retest, with the author's delta since K as review works it
 #     out. delta_classes and main_since_classes name the file classes
-#     the delta, and main since that verdict's G, changed.
+#     the delta, and main since that verdict's G, changed. rounds_left
+#     is review's, as below, and final_round=yes says QA may test
+#     alongside the next review.
 #
 # Run it inside the repo, any worktree. Needs git 2.38+, gh and jq. Earlier
 # verdicts come from the PR's comments. Exit 2: bad target; 3: branch
@@ -381,22 +383,25 @@ else
 	last=$(jq -Rr "select($verdict)" <<<"$firsts" | tail -n 1)
 	# The word after the first " at " only, and only a full sha.
 	case $last in *" at "*) K=$(awk '{print $1}' <<<"${last#* at }"); [[ $K =~ ^[0-9a-f]{40}$ ]] || K= ;; *) K= ;; esac
-	# rounds_left: review Kickbacks left before a NO-GO must escalate.
-	# Two, less one per sha review kicked back at; after its latest
-	# round-cap escalation, one, less those since.
-	rounds_left=2 seen=" "
-	while IFS= read -r l; do
-		case $l in
-		"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " ;;
-		"Kickback: QA fail"*) ;;
-		"Kickback:"*)
-			s=$(sha_after "$l" " at ")
-			[[ -n $s && $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
-			;;
-		esac
-	done <<<"$firsts"
-	[ "$rounds_left" -ge 0 ] || rounds_left=0
 fi
+# rounds_left: review Kickbacks left before a NO-GO must escalate.
+# Two, less one per sha review kicked back at; after its latest
+# round-cap escalation, one, less those since. final_round: the next
+# review is the last before an escalation, rounds_left=0 or the one more
+# round after a round cap; QA may test alongside it.
+rounds_left=2 seen=" " final_round=no
+while IFS= read -r l; do
+	case $l in
+	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes ;;
+	"Kickback: QA fail"*) ;;
+	"Kickback:"*)
+		s=$(sha_after "$l" " at ")
+		[[ -n $s && $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
+		;;
+	esac
+done <<<"$firsts"
+[ "$rounds_left" -ge 0 ] || rounds_left=0
+[ "$rounds_left" != 0 ] || final_round=yes
 
 mode=full T="" dfiles="" dlines="" dclasses=""
 if [ -n "$K" ]; then
@@ -461,7 +466,8 @@ fi
 		echo "qa_last_at=${qa_at:-none}"
 		echo "qa_last_main=${qa_main:-none}"
 	fi
-	[ -n "$qa" ] || echo "rounds_left=$rounds_left"
+	echo "rounds_left=$rounds_left"
+	[ -z "$qa" ] || echo "final_round=$final_round"
 	echo "K=${K:-none}"
 	echo "T=${T:-none}"
 	echo "delta_files=${dfiles:-none}"
