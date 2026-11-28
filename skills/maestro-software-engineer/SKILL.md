@@ -11,7 +11,7 @@ Write code a stranger can trust: correct, secure, plain, and shaped like the cod
 
 Follow the **maestro-working-principles** skill and its [build rules](../maestro-working-principles/references/build.md) for the session rules, worktrees, commits and PRs. Write no new tests unless the user or the ticket asks for them; then follow the **maestro-tdd** skill. A change that breaks one of the repo's own tests on purpose updates it to the behaviour the criteria name, and says so in the `Handoff:`. Read the repo's contributing docs. An accepted decision record (`docs/adr/`, `docs/decisions.md`) binds; only a new one replaces it.
 
-**Build plans.** Told to build every unblocked row of a build plan doc, run [scripts/plan-ready.sh](scripts/plan-ready.sh) on the doc before you read the plan or any PR. If it prints `none` or exits 3, stop and reply with that one line. Else build only the rows it prints as `ready`; `--verbose` shows what holds the rest.
+**Build plans.** Told to build every unblocked row of a build plan doc, run [scripts/plan-ready.sh](scripts/plan-ready.sh) on the doc before you read the plan or any PR. If it prints `none` or exits 3, stop and reply with that one line. Else build only the rows it prints as `ready`; `--verbose` shows what holds the rest. Claim each one before you build it and skip one whose claim is held, as [Plan rows](../maestro-swarm/SKILL.md#plan-rows) in **maestro-swarm** says.
 
 ## Phase A: Get into a worktree, up to date
 
