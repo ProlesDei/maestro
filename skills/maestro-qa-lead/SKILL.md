@@ -18,6 +18,7 @@ Follow **maestro-working-principles**. Read and write tickets on the ticket boar
 - Never run a fork's code. Use your own detached worktree at the sha you test, fresh state and a free port. Keep runs off shared and production services.
 - Give the verdict. The planner rewrites criteria and decides which other findings need tickets.
 - Write to the PR and ticket only as [test-a-pr.md](references/test-a-pr.md) says.
+- Merge only with `merge-reviewed.sh`, as [test-a-pr.md](references/test-a-pr.md#phase-f-ship-a-pass) says. Never run [merge-gate.sh](scripts/merge-gate.sh): it is for a person or the chief of staff merging a reviewed and tested PR with no ticket, never a session.
 
 ## Phase A: Pick the job
 
