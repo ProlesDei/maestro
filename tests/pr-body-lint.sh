@@ -49,20 +49,26 @@ git checkout -q "$api"
 check "non-UI with the line" 0 '^ok$' "Fix it.
 No visible UI change" --file "$s/body.md" --diff-from main
 check "non-UI without the line" 1 "^fail no line 'No visible UI change'" "Fix it." --file "$s/body.md" --diff-from main
-check "non-UI with the line inline" 1 '^fail .*own' "Fix it. No visible UI change." --file "$s/body.md" --diff-from main
+check "non-UI with the line inline" 1 '^fail .*whole line' "Fix it. No visible UI change." --file "$s/body.md" --diff-from main
 check "non-UI with CRLF line" 0 '^ok$' "Fix it."$'\r\n'"No visible UI change"$'\r' --file "$s/body.md" --diff-from main
 git checkout -q "$head"
 check "UI with screenshots and sha" 0 '^ok$' "Before and after:
 $shots
 Screenshots: at $head" --file "$s/body.md" --diff-from main
-check "UI missing the sha line" 1 "^fail no line 'Screenshots: at $head'.*Card.tsx" "$shots" --file "$s/body.md" --diff-from main
+check "UI missing the sha line" 1 "^fail UI files changed: src/components/Card.tsx; .*'Screenshots: at $head'" "$shots" --file "$s/body.md" --diff-from main
+check "UI with neither line" 1 "^fail UI files changed: src/components/Card.tsx; .*No visible UI change'$" "Restyle the card." --file "$s/body.md" --diff-from main
 check "UI sha not the head" 1 "^fail 'Screenshots: at $api' isn't the head" "$shots
 Screenshots: at $api" --file "$s/body.md" --diff-from main
 check "UI short sha" 1 '^fail .*short sha' "$shots
 Screenshots: at ${head:0:7}" --file "$s/body.md" --diff-from main
 check "UI with too few images" 1 '^fail 2 screenshots' "$img $img
 Screenshots: at $head" --file "$s/body.md" --diff-from main
-check "UI saying no UI change" 1 '^fail 0 screenshots' "No visible UI change" --file "$s/body.md" --diff-from main
+check "UI saying no UI change warns" 0 '^warn says No visible UI change.*Card.tsx' "Rename a prop.
+No visible UI change" --file "$s/body.md" --diff-from main
+check "UI saying no UI change passes" 0 '^ok$' "No visible UI change" --file "$s/body.md" --diff-from main
+check "UI sha with trailing space" 1 '^fail .*spaces around the sha' "$shots
+Screenshots: at $head " --file "$s/body.md" --diff-from main
+check "backticked line" 1 '^fail .*no backticks' "\`No visible UI change\`" --file "$s/body.md" --diff-from main
 check "UI in the default base" 0 '^ok$' "$shots
 Screenshots: at $head" --file "$s/body.md"
 
@@ -77,7 +83,7 @@ check "gh: UI ok" 0 '^ok$' "$shots
 Screenshots: at $head" 7
 check "gh: UI sha not the head" 1 "isn't the head" "$shots
 Screenshots: at $api" 7
-check "gh: diff from git" 1 '^fail no line' "nothing" 7 --diff-from main
+check "gh: diff from git" 1 '^fail UI files changed: src/components/Card.tsx' "nothing" 7 --diff-from main
 GH_DOWN=1 check "gh down" 6 "couldn't read PR 7" "x" 7
 check "usage: no target" 2 usage "x"
 check "usage: both" 2 usage "x" 7 --file "$s/body.md"

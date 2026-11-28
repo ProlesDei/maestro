@@ -12,16 +12,18 @@
 #   without it, from gh for a PR and from the remote's default branch
 #   for a file.
 #
-# A changed .html, .css, .scss, .sass, .less, .tsx, .jsx, .vue or
-# .svelte file, other than a test or story, is a UI file: the body
-# needs 4 or more embedded images (before and after, phone and desktop)
-# and the line "Screenshots: at <full head sha>". Any other file under
+# Every body needs the line "No visible UI change" or the line
+# "Screenshots: at <full head sha>" with 4 or more embedded images
+# (before and after, phone and desktop). A changed .html, .htm, .css,
+# .scss, .sass, .less, .tsx, .jsx, .vue or .svelte file, other than a
+# test or story, is a UI file: with neither line, the fail names it;
+# with "No visible UI change", a warn line does. Any other file under
 # an email, emails, templates, pages, app or components folder, or a
-# UI test or story, may be one: it gets a warn line. Every PR with no
-# UI file needs the line "No visible UI change", or the screenshots.
+# UI test or story, may be one: a warn line names it.
 #
-# Prints warn lines, then ok, exit 0; or a fail line per problem, exit
-# 1. Exit 2: usage; 6: gh or git couldn't read the PR, body or diff.
+# Prints any warn lines, then ok, exit 0; or a fail line per problem,
+# then any warn lines, exit 1. Exit 2: usage; 6: gh or git couldn't
+# read the PR, body or diff.
 set -uo pipefail
 
 die() { echo "pr-body-lint: $2" >&2; exit "$1"; }
@@ -105,6 +107,8 @@ shots() {
 		sha=${l#Screenshots: at }
 		if [ "$sha" = "$head" ]; then
 			continue
+		elif [ "$(printf '%s' "$sha" | tr -d '[:space:]')" = "$head" ]; then
+			fail "'$l' has spaces around the sha; the line must be exactly 'Screenshots: at $head'"
 		elif [ -n "$sha" ] && [ "${head#"$sha"}" != "$head" ]; then
 			fail "'$l' names a short sha; write the full head $head"
 		else
@@ -115,21 +119,21 @@ $shotlines
 EOF
 }
 
-if [ -n "$ui" ]; then
-	why=" (UI files changed:$ui)"
+warn=''
+if [ -n "$shotlines" ]; then
+	[ -z "$ui" ] || why=" (UI files changed:$ui)"
 	shots
-elif [ -n "$shotlines" ]; then
-	shots
-elif [ "$noui" -eq 0 ]; then
-	if printf '%s\n' "$body" | grep -q 'No visible UI change'; then
-		fail "'No visible UI change' must stand alone on a line of its own"
-	else
-		fail "no line 'No visible UI change'; if a screen looks or acts different, embed screenshots and 'Screenshots: at $head' instead"
-	fi
+elif [ "$noui" -gt 0 ]; then
+	[ -z "$ui$maybe" ] || warn="says No visible UI change, but these files may change a screen:$ui$maybe; if one looks or acts different, embed screenshots and 'Screenshots: at $head' instead"
+elif printf '%s\n' "$body" | grep -q 'No visible UI change'; then
+	fail "'No visible UI change' must be the whole line: no backticks, bullet, other words or spaces"
+elif [ -n "$ui" ]; then
+	fail "UI files changed:$ui; embed 4 or more screenshots and the line 'Screenshots: at $head', or, if no screen looks or acts different, the line 'No visible UI change'"
+else
+	fail "no line 'No visible UI change'; if a screen looks or acts different, embed screenshots and 'Screenshots: at $head' instead"
+	[ -z "$maybe" ] || warn="these files may change a screen:$maybe; if one looks or acts different, embed screenshots instead"
 fi
-if [ -n "$maybe" ] && [ -z "$ui" ] && [ -z "$shotlines" ]; then
-	echo "warn these files may change a screen:$maybe; if one looks or acts different, embed screenshots instead"
-fi
+[ -z "$warn" ] || echo "warn $warn"
 
 [ "$fails" -eq 0 ] || exit 1
 echo ok
