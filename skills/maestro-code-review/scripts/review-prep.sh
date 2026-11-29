@@ -26,6 +26,13 @@
 #     is review's, as below, and final_round=yes says QA may test
 #     alongside the next review.
 #
+# Both modes, on a stop too, print ticket_branch=yes|no, yes for a
+# maestro/ branch, which may name a ticket, no for a fork or any other
+# branch, and phases=, the skill's phases and steps a session reads on
+# that branch, in order, space apart: review reads A B C D E F G, or
+# A B1 B2 B3 B4 C D E F G with no ticket; QA reads A B C D E F, or
+# A B1 B3 B4 C D E F5 with no ticket.
+#
 # Run it inside the repo, any worktree. Needs git 2.38+, gh and jq. Earlier
 # verdicts come from the PR's comments. Exit 2: bad target; 3: branch
 # lookup found no PR; 1: any other failure.
@@ -191,6 +198,16 @@ fork=$(jq -r .isCrossRepository <<<"$view")
 [[ $H =~ ^[0-9a-f]{40}$ ]] || die 1 "PR $pr has no head sha"
 [ -z "$want" ] || [ "$branch" = "$want" ] || die 1 "PR $pr is on $branch, not $want"
 
+ticket_branch=no
+[ "$fork" != false ] || [[ $branch != maestro/* ]] || ticket_branch=yes
+if [ -n "$qa" ]; then
+	phases="A B C D E F"
+	[ "$ticket_branch" = yes ] || phases="A B1 B3 B4 C D E F5"
+else
+	phases="A B C D E F G"
+	[ "$ticket_branch" = yes ] || phases="A B1 B2 B3 B4 C D E F G"
+fi
+
 state=$(jq -r .state <<<"$view")
 base=$(jq -r .baseRefName <<<"$view")
 pkeys() {
@@ -203,6 +220,8 @@ pkeys() {
 	echo "base=$base"
 	echo "main=$main"
 	echo "H=$H"
+	echo "ticket_branch=$ticket_branch"
+	echo "phases=$phases"
 }
 # QA's run name, on a stop too: it keys the note QA posts for one. Six
 # letters from the OS, so runs started in one second, by hundreds of
