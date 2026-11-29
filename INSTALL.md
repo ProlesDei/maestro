@@ -1,6 +1,6 @@
 # Install Maestro
 
-Maestro adds 17 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your default branch. Sessions run with full permissions, and QA merges to your default branch with your `gh` account.
+Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your default branch. Sessions run with full permissions, and QA merges to your default branch with your `gh` account.
 
 ```mermaid
 flowchart LR

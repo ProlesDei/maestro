@@ -104,7 +104,7 @@ Otherwise **NO-GO**. In report-only mode, clean up as Phase G step 5 says and gi
    - F1 [blocker, auto-fix] file:line: what's wrong. Fix: ...
    ```
 4. **ESCALATE.** The note opens `Escalation: review at <H>`, then `Verified:` and `Gates:` lines as on a Kickback (and, when the owner's yes is its only reason, the GO's `For QA:` and `Follow-ups:` lines), what happened, two or three options, your pick, the one question, and a last line `Blocked-from: in_review`. A rerun brings the answer back: `--approved <H>` on a yes, `--drop` when findings fall.
-5. Release the ticket if you still hold it, then remove `R`, the `G` worktree if you made one, their temp folders and `C` as **maestro-working-principles** says.
+5. Outside report-only, when prep wrote `$C/prep.txt`, log the run first with [stat.sh](../maestro-working-principles/scripts/stat.sh) `review $C/prep.txt`, the verdict, tier, route (`none` with no ticket), effort, blocker count and a `new=<file>:<line>` for each blocker no earlier Kickback raised. It only measures: its tags change no verdict, round or rating, and its failure stops nothing. Release the ticket if you still hold it, then remove `R`, the `G` worktree if you made one, their temp folders and `C` as **maestro-working-principles** says.
 
 ```
 # Code review: <id> <title>

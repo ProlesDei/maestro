@@ -1,0 +1,4 @@
+interface:
+  display_name: "Land a PR"
+  short_description: "Take a PR with no ticket through self-review, checks, review and QA on one head"
+  default_prompt: "Use $maestro-land to land PR <number>, branch <name> or goal <goal>: self-review, run the checks, start review and then QA in fresh sessions on one head, post each verdict, and stop at GO plus QA pass without merging."

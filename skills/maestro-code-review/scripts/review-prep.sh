@@ -410,7 +410,12 @@ fi
 # round between them. final_round: the next
 # review is the last before an escalation, rounds_left=0 or the one more
 # round after a round cap; QA may test alongside it.
-rounds_left=2 seen=" " final_round=no
+# rounds: this review's round, 1-based: one more than the shas review
+# kicked back at, keyed as above but never reset by a round cap, or that
+# many when one of them is H. blockers_seen: the <n> of the first
+# "Kickback: <n> blockers" at each of those shas but H. Both only count;
+# no verdict reads them.
+rounds_left=2 seen=" " final_round=no all=" " rounds=1 blockers_seen=0 kre='^Kickback: ([0-9]+) blocker'
 while IFS= read -r l; do
 	case $l in
 	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes ;;
@@ -419,6 +424,13 @@ while IFS= read -r l; do
 		s=$(sha_after "$l" " at ")
 		s=${s:-none}
 		[[ $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
+		if [[ $all != *" $s "* ]]; then
+			all+="$s "
+			[ "$s" = "$H" ] || {
+				rounds=$((rounds + 1))
+				[[ ! $l =~ $kre ]] || blockers_seen=$((blockers_seen + 10#${BASH_REMATCH[1]}))
+			}
+		fi
 		;;
 	esac
 done <<<"$firsts"
@@ -489,6 +501,8 @@ fi
 		echo "qa_last_main=${qa_main:-none}"
 	fi
 	echo "rounds_left=$rounds_left"
+	echo "rounds=$rounds"
+	echo "blockers_seen=$blockers_seen"
 	[ -z "$qa" ] || echo "final_round=$final_round"
 	echo "K=${K:-none}"
 	echo "T=${T:-none}"
