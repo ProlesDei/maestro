@@ -112,6 +112,25 @@ rounds 1 "one sha kicked back twice counts once" "Kickback: 1 blocker at $sha" "
 rounds 0 "after a round cap, a sha-less Kickback counts again" "Kickback: x" "Escalation: review at $sha: round cap" "Kickback: y"
 rounds 2 "QA's Kickbacks don't count" "Kickback: QA fail at $sha: broke"
 
+# rounds and blockers_seen: review's round, 1-based, and the blockers its
+# earlier Kickbacks raised. They count only; no verdict reads them.
+seen() { # seen <want rounds> <want blockers_seen> <name> <comment body>...
+	local want="$1 $2" name=$3 got
+	shift 3
+	jq -n '[$ARGS.positional[] | {author_association: "OWNER", user: {login: "me"}, body: .}]' --args "$@" >"$s/fx/comments.json"
+	(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+	got="$(sed -n 's/^rounds=//p' "$s/out") $(sed -n 's/^blockers_seen=//p' "$s/out")"
+	if [ "$got" = "$want" ]; then ok "review-prep: $name"; else bad "review-prep: $name (got $got, want $want)"; fi
+	git -C "$s/w" worktree prune
+}
+sha2=89abcdef0123456789abcdef0123456789abcdef
+seen 1 0 "no Kickback is round 1 with no blockers seen"
+seen 3 5 "two Kickbacks at two shas make round 3" "Kickback: 3 blockers at $sha" "Kickback: 2 blockers at $sha2"
+seen 2 3 "a Kickback posted again at one sha counts once" "Kickback: 3 blockers at $sha" "Kickback: 3 blockers at $sha"
+seen 3 3 "a round cap doesn't reset the count" "Kickback: 3 blockers at $sha" "Escalation: review at $sha: round cap" "Kickback: x"
+seen 2 1 "QA's Kickbacks and a Kickback at the head itself don't count" "Kickback: QA fail at $sha: broke" "Kickback: 1 blockers at $sha2" "Kickback: 4 blockers at $H"
+if grep -qx 'rounds_left=0' "$s/out" && grep -qx 'mode=incremental' "$s/out"; then ok "review-prep: the old keys still print"; else bad "review-prep: the old keys still print"; fi
+
 # ticket_branch and phases: a maestro/ branch may name a ticket; any
 # other branch has none. Both print on a stop too.
 route() { # route <branch> <mode flag or ""> <want ticket_branch> <want phases>
@@ -133,6 +152,43 @@ jq '.headRefName = "maestro/x" | .isCrossRepository = true' "$s/fx/pr.json" >"$s
 if grep -qx 'stop=fork' "$s/out" && grep -qx 'ticket_branch=no' "$s/out" && grep -qx 'phases=A B1 B2 B3 B4 C D E F G' "$s/out"; then
 	ok "review-prep: a fork's stop prints ticket_branch=no"
 else bad "review-prep: a fork's stop prints ticket_branch=no"; fi
+
+# stat.sh: one JSON line per run in the git common dir's stats.jsonl.
+st=$repo/skills/maestro-working-principles/scripts/stat.sh
+git init -q "$s/st" && mkdir "$s/st/C"
+stats=$s/st/.git/maestro/stats.jsonl
+K=$sha
+printf '%s\n' pr=7 "H=$H" mode=incremental "K=$K" rounds=2 rounds_left=1 blockers_seen=3 "S=$(($(date +%s) - 5))" >"$s/st/C/prep.txt"
+cat >"$s/st/C/delta.patch" <<'END_DELTA'
+diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -10,3 +10,4 @@ fn
+ keep
+-old
++new one
++new two
+ keep
+END_DELTA
+sr() { (cd "$s/st" && bash "$st" "$@") >"$s/out" 2>"$s/err"; }
+if sr review C/prep.txt verdict=NO-GO tier=2 route=none effort=high blockers=2 new=src/a.ts:12 new=src/a.ts:20 &&
+	[ "$(wc -l <"$stats")" -eq 1 ] && [ "$(cat "$s/out")" = "$(cd "$s/st/.git" && pwd -P)/maestro/stats.jsonl" ] &&
+	jq -e --arg h "$H" '.role == "review" and .pr == 7 and .head == $h and .tier == 2 and .mode == "incremental"
+		and .route == "none" and .rounds == 2 and .rounds_left == 1 and .blockers == 2 and .blockers_seen == 3
+		and .tags == ["in-delta", "missed-at-0123456789ab"] and .verdict == "NO-GO" and .effort == "high"
+		and .wall_seconds >= 5 and (.ts | test("^[0-9-]{10}T[0-9:]{8}Z$"))' "$stats" >/dev/null; then
+	ok "stat: writes one valid line, tagging new blockers in-delta or missed-at-K"
+else bad "stat: writes one valid line"; fi
+if ! grep -q 'src/a.ts' "$stats"; then ok "stat: logs no file or line"; else bad "stat: logs no file or line"; fi
+if sr qa C/prep.txt verdict=pass tier=none route=qa effort=medium blockers=0 && [ "$(wc -l <"$stats")" -eq 2 ] &&
+	tail -n 1 "$stats" | jq -e '.role == "qa" and .tier == null and .tags == [] and .verdict == "pass"' >/dev/null; then
+	ok "stat: appends a QA line"
+else bad "stat: appends a QA line"; fi
+for bad_arg in "verdict=GO because it looks fine" "verdict=pass" "route=Fixes the token" "blockers=x" "effort=HIGH" "new=nowhere" "secret=1"; do
+	set -- verdict=GO tier=1 route=none effort=high blockers=0 "$bad_arg"
+	sr review C/prep.txt "$@"
+	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses ${bad_arg%%=*} '${bad_arg#*=}'"; else bad "stat: refuses $bad_arg"; fi
+done
 
 [ "$fail" = 0 ] && echo "ok: scripts"
 exit "$fail"
