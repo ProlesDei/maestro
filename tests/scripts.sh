@@ -112,5 +112,20 @@ rounds 1 "one sha kicked back twice counts once" "Kickback: 1 blocker at $sha" "
 rounds 0 "after a round cap, a sha-less Kickback counts again" "Kickback: x" "Escalation: review at $sha: round cap" "Kickback: y"
 rounds 2 "QA's Kickbacks don't count" "Kickback: QA fail at $sha: broke"
 
+# route: a maestro/ branch may name a ticket; any other branch has none.
+route() { # route <branch> <mode flag or ""> <want route> <want phases>
+	local got
+	jq --arg b "$1" '.headRefName = $b' "$s/fx/pr.json" >"$s/fx/pr.tmp" && mv "$s/fx/pr.tmp" "$s/fx/pr.json"
+	echo '[]' >"$s/fx/comments.json"
+	(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" $2 1 main) >"$s/out" 2>"$s/err"
+	got="$(sed -n 's/^route=//p' "$s/out") $(sed -n 's/^phases=//p' "$s/out")"
+	if [ "$got" = "$3 $4" ]; then ok "review-prep: $1 ${2:-review} prints route=$3"; else bad "review-prep: $1 ${2:-review} (got $got, want $3 $4)"; fi
+	git -C "$s/w" worktree prune
+}
+route t3/x "" no-ticket A,B1,B2,B3,B4,C,D,E,F,G
+route t3/x --qa no-ticket A,B1,B3,B4,C,D,E,F5
+route maestro/x "" ticket A,B,C,D,E,F,G
+route maestro/x --qa ticket A,B,C,D,E,F
+
 [ "$fail" = 0 ] && echo "ok: scripts"
 exit "$fail"

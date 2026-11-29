@@ -26,6 +26,10 @@
 #     is review's, as below, and final_round=yes says QA may test
 #     alongside the next review.
 #
+# Both modes print route=ticket for a maestro/ branch, which may name a
+# ticket, else route=no-ticket (a fork, or any other branch), and
+# phases=, the skill's phases and steps that route reads, in order.
+#
 # Run it inside the repo, any worktree. Needs git 2.38+, gh and jq. Earlier
 # verdicts come from the PR's comments. Exit 2: bad target; 3: branch
 # lookup found no PR; 1: any other failure.
@@ -191,6 +195,16 @@ fork=$(jq -r .isCrossRepository <<<"$view")
 [[ $H =~ ^[0-9a-f]{40}$ ]] || die 1 "PR $pr has no head sha"
 [ -z "$want" ] || [ "$branch" = "$want" ] || die 1 "PR $pr is on $branch, not $want"
 
+route=no-ticket
+[ "$fork" != false ] || [[ $branch != maestro/* ]] || route=ticket
+if [ -n "$qa" ]; then
+	phases=A,B,C,D,E,F
+	[ "$route" = ticket ] || phases=A,B1,B3,B4,C,D,E,F5
+else
+	phases=A,B,C,D,E,F,G
+	[ "$route" = ticket ] || phases=A,B1,B2,B3,B4,C,D,E,F,G
+fi
+
 state=$(jq -r .state <<<"$view")
 base=$(jq -r .baseRefName <<<"$view")
 pkeys() {
@@ -203,6 +217,8 @@ pkeys() {
 	echo "base=$base"
 	echo "main=$main"
 	echo "H=$H"
+	echo "route=$route"
+	echo "phases=$phases"
 }
 # QA's run name, on a stop too: it keys the note QA posts for one. Six
 # letters from the OS, so runs started in one second, by hundreds of
