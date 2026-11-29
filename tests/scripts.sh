@@ -112,20 +112,27 @@ rounds 1 "one sha kicked back twice counts once" "Kickback: 1 blocker at $sha" "
 rounds 0 "after a round cap, a sha-less Kickback counts again" "Kickback: x" "Escalation: review at $sha: round cap" "Kickback: y"
 rounds 2 "QA's Kickbacks don't count" "Kickback: QA fail at $sha: broke"
 
-# route: a maestro/ branch may name a ticket; any other branch has none.
-route() { # route <branch> <mode flag or ""> <want route> <want phases>
+# ticket_branch and phases: a maestro/ branch may name a ticket; any
+# other branch has none. Both print on a stop too.
+route() { # route <branch> <mode flag or ""> <want ticket_branch> <want phases>
 	local got
 	jq --arg b "$1" '.headRefName = $b' "$s/fx/pr.json" >"$s/fx/pr.tmp" && mv "$s/fx/pr.tmp" "$s/fx/pr.json"
 	echo '[]' >"$s/fx/comments.json"
 	(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" $2 1 main) >"$s/out" 2>"$s/err"
-	got="$(sed -n 's/^route=//p' "$s/out") $(sed -n 's/^phases=//p' "$s/out")"
-	if [ "$got" = "$3 $4" ]; then ok "review-prep: $1 ${2:-review} prints route=$3"; else bad "review-prep: $1 ${2:-review} (got $got, want $3 $4)"; fi
+	got="$(grep -c '^ticket_branch=' "$s/out") $(grep -c '^phases=' "$s/out") $(sed -n 's/^ticket_branch=//p' "$s/out") $(sed -n 's/^phases=//p' "$s/out")"
+	if [ "$got" = "1 1 $3 $4" ]; then ok "review-prep: $1 ${2:-review} prints ticket_branch=$3"; else bad "review-prep: $1 ${2:-review} (got $got, want 1 1 $3 $4)"; fi
 	git -C "$s/w" worktree prune
 }
-route t3/x "" no-ticket A,B1,B2,B3,B4,C,D,E,F,G
-route t3/x --qa no-ticket A,B1,B3,B4,C,D,E,F5
-route maestro/x "" ticket A,B,C,D,E,F,G
-route maestro/x --qa ticket A,B,C,D,E,F
+route t3/x "" no "A B1 B2 B3 B4 C D E F G"
+route t3/x --qa no "A B1 B3 B4 C D E F5"
+route maestro/x "" yes "A B C D E F G"
+route maestro/x --qa yes "A B C D E F"
+# A stop prints both too: a fork has no ticket.
+jq '.headRefName = "maestro/x" | .isCrossRepository = true' "$s/fx/pr.json" >"$s/fx/pr.tmp" && mv "$s/fx/pr.tmp" "$s/fx/pr.json"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+if grep -qx 'stop=fork' "$s/out" && grep -qx 'ticket_branch=no' "$s/out" && grep -qx 'phases=A B1 B2 B3 B4 C D E F G' "$s/out"; then
+	ok "review-prep: a fork's stop prints ticket_branch=no"
+else bad "review-prep: a fork's stop prints ticket_branch=no"; fi
 
 [ "$fail" = 0 ] && echo "ok: scripts"
 exit "$fail"
