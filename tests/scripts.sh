@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Runs the skills' scripts in throwaway repos: gate.sh, and review-prep.sh
+# against a stand-in gh.
+set -u
+
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+gate=$repo/skills/maestro-working-principles/scripts/gate.sh
+prep=$repo/skills/maestro-code-review/scripts/review-prep.sh
+s=$(mktemp -d)
+trap 'rm -rf "$s"' EXIT
+export HOME=$s GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export TMPDIR=$s/tmp
+mkdir -p "$TMPDIR"
+unset MAESTRO_GATE_SLOTS MAESTRO_GATE_WAIT MAESTRO_GATE_LOADAVG
+fail=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; for f in "$s"/out "$s"/err; do [ -f "$f" ] && sed 's/^/     /' "$f"; done; fail=1; }
+
+# gate.sh
+git init -q "$s/g"
+gd=$s/g/.git/maestro/gate
+g() { (cd "$s/g" && bash "$gate" "$@") >"$s/out" 2>"$s/err"; }
+last() { [ "$(tail -n 1 "$s/err")" = "$1" ]; }
+
+g -- sh -c 'echo hi; echo oops >&2; exit 3'
+if [ $? = 3 ] && grep -qx hi "$s/out" && grep -qx oops "$s/out" && grep -qE '^gate: slot 1/[1-4] waited [0-9]+s$' "$s/err" &&
+	last "gate: fail" && [ -z "$(ls -A "$gd" 2>/dev/null)" ]; then
+	ok "gate: exit code, output and fail label pass through; slot released"
+else bad "gate: exit code, output and fail label pass through; slot released"; fi
+
+if g -- true && last "gate: pass"; then ok "gate: pass"; else bad "gate: pass"; fi
+
+g true
+if [ $? = 2 ]; then ok "gate: usage needs --"; else bad "gate: usage needs --"; fi
+
+# Two runs, one slot: the second waits, and the two never overlap.
+busy='mkdir "$1" || echo OVERLAP; sleep 2; rmdir "$1"'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c "$busy" _ "$s/busy") >"$s/a.out" 2>"$s/a.err" &
+a=$!
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c "$busy" _ "$s/busy") >"$s/b.out" 2>"$s/b.err" &
+b=$!
+wait "$a"; ra=$?
+wait "$b"; rb=$?
+cat "$s"/a.out "$s"/a.err "$s"/b.out "$s"/b.err >"$s/out"
+waits=$(sed -n 's/^gate: slot 1\/1 waited \([0-9]*\)s$/\1/p' "$s/a.err" "$s/b.err" | sort -n | tr '\n' ' ')
+if [ "$ra$rb" = 00 ] && ! grep -q OVERLAP "$s/out" && [[ $waits =~ ^[0-9]+\ [1-9][0-9]*\ $ ]]; then
+	ok "gate: one slot runs two gates one after the other"
+else bad "gate: one slot runs two gates one after the other (waits: $waits)"; fi
+
+# A slot whose holder died is taken; a live one makes a run give up.
+sh -c 'exit 0' &
+dead=$!
+wait "$dead"
+mkdir -p "$gd" && ln -s "$dead" "$gd/slot-1"
+if MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=5 g -- true && last "gate: pass" && [ ! -L "$gd/slot-1" ]; then
+	ok "gate: takes a dead holder's slot"
+else bad "gate: takes a dead holder's slot"; fi
+ln -s "$$" "$gd/slot-1"
+MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=1 g -- sh -c 'echo RAN'
+if [ $? = 75 ] && ! grep -q RAN "$s/out" && grep -qE '^gate: no-slot waited [0-9]+s$' "$s/err" && [ "$(readlink "$gd/slot-1")" = "$$" ]; then
+	ok "gate: gives up on a live holder's slot and leaves it"
+else bad "gate: gives up on a live holder's slot and leaves it"; fi
+rm -f "$gd/slot-1"
+
+# load-timeout: a signature or exit 124, only above twice the cpus.
+printf '# load signatures\n\ncode_graph\n' >"$gd/load-signatures"
+echo "100000.00 1.00 1.00 1/1 1" >"$s/high"
+echo "0.00 0.00 0.00 1/1 1" >"$s/low"
+sig='echo "code_graph test timed out"; exit 1'
+MAESTRO_GATE_LOADAVG=$s/high g -- sh -c "$sig"
+if [ $? = 1 ] && last "gate: load-timeout code_graph"; then ok "gate: load-timeout from a signature"; else bad "gate: load-timeout from a signature"; fi
+MAESTRO_GATE_LOADAVG=$s/high g -- sh -c 'exit 124'
+if [ $? = 124 ] && last "gate: load-timeout timeout"; then ok "gate: load-timeout from exit 124"; else bad "gate: load-timeout from exit 124"; fi
+MAESTRO_GATE_LOADAVG=$s/low g -- sh -c "$sig"
+if [ $? = 1 ] && last "gate: fail"; then ok "gate: a signature at low load is a fail"; else bad "gate: a signature at low load is a fail"; fi
+MAESTRO_GATE_LOADAVG=$s/high g -- sh -c 'echo other; exit 1'
+if [ $? = 1 ] && last "gate: fail"; then ok "gate: other output at high load is a fail"; else bad "gate: other output at high load is a fail"; fi
+
+# review-prep.sh: rounds_left from review's Kickbacks.
+mkdir -p "$s/bin" "$s/fx"
+cat >"$s/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+"api user") echo me ;;
+"pr view") cat "$FX/pr.json" ;;
+"api --paginate") cat "$FX/comments.json" ;;
+*) echo "gh stand-in: $*" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$s/bin/gh"
+git init -q --bare "$s/origin.git"
+git clone -q "$s/origin.git" "$s/w" 2>/dev/null
+(cd "$s/w" && git checkout -q -b main && echo one >a.txt && git add a.txt && git commit -qm base && git push -q origin main &&
+	git checkout -q -b maestro/x && echo two >>a.txt && git commit -qam change && git push -q origin maestro/x)
+H=$(git -C "$s/w" rev-parse HEAD)
+jq -n --arg h "$H" '{number: 1, url: "https://example.invalid/pull/1", title: "t", body: "", state: "OPEN", isDraft: false,
+	headRefName: "maestro/x", headRefOid: $h, baseRefName: "main", isCrossRepository: false, mergeCommit: null}' >"$s/fx/pr.json"
+rounds() { # rounds <want> <name> <comment body>...
+	local want=$1 name=$2 got
+	shift 2
+	jq -n '[$ARGS.positional[] | {author_association: "OWNER", user: {login: "me"}, body: .}]' --args "$@" >"$s/fx/comments.json"
+	(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+	got=$(sed -n 's/^rounds_left=//p' "$s/out")
+	if [ "$got" = "$want" ]; then ok "review-prep: $name"; else bad "review-prep: $name (rounds_left=$got, want $want)"; fi
+	git -C "$s/w" worktree prune
+}
+sha=0123456789abcdef0123456789abcdef01234567
+rounds 2 "no Kickback leaves two rounds"
+rounds 1 "sha-less Kickbacks count as one round together" "Kickback: 2 blockers" "Kickback: 1 blocker" "Kickback: 1 blocker"
+rounds 0 "a sha-less Kickback and one at a sha count as two" "Kickback: 2 blockers" "Kickback: 1 blocker at $sha"
+rounds 1 "one sha kicked back twice counts once" "Kickback: 1 blocker at $sha" "Kickback: 1 blocker at $sha"
+rounds 0 "after a round cap, a sha-less Kickback counts again" "Kickback: x" "Escalation: review at $sha: round cap" "Kickback: y"
+rounds 2 "QA's Kickbacks don't count" "Kickback: QA fail at $sha: broke"
+
+[ "$fail" = 0 ] && echo "ok: scripts"
+exit "$fail"

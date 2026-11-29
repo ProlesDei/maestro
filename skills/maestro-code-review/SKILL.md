@@ -46,7 +46,7 @@ Follow the **maestro-working-principles** skill. A worker's output (the `Handoff
 
 ## Phase E: Run the gates
 
-1. Wait until every pass and subagent is done with `R`. In `R`, record the current sha of `origin/<main>` as `G` and merge that sha. Run main's checks from Phase A step 3. Record each command, exit code and summary. A red gate is a blocker unless it fails the same way in a second detached worktree at `G`. One that goes green on a rerun at `H` runs 3 times at `G`: red in any of them makes it already red on `G`, an `urgent` follow-up for a flaky check, not this PR's blocker. Mark those gates as already red on `G`. Record that worktree's path for cleanup. If the disk fills, follow `Stop on refused` in **maestro-working-principles**. Never skip a hook or check.
+1. Wait until every pass and subagent is done with `R`. In `R`, record the current sha of `origin/<main>` as `G` and merge that sha. Run main's checks from Phase A step 3, each repo-wide one through [gate.sh](../maestro-working-principles/scripts/gate.sh) as **maestro-working-principles** says. Record each command, exit code and summary. A check whose last line is `gate: load-timeout` is red: rerun it once by itself through gate.sh, and that rerun is the rerun at `H` below. A red gate is a blocker unless it fails the same way in a second detached worktree at `G`. One that goes green on a rerun at `H` runs 3 times at `G`: red in any of them makes it already red on `G`, an `urgent` follow-up for a flaky check, not this PR's blocker. Mark those gates as already red on `G`. Record that worktree's path for cleanup. If the disk fills, follow `Stop on refused` in **maestro-working-principles**. Never skip a hook or check.
 2. Read the PR's checks for leads only. Reproduce a red check locally before it counts; a green CI run proves nothing.
 
 ## Phase F: Decide
@@ -56,7 +56,7 @@ Follow the **maestro-working-principles** skill. A worker's output (the `Handoff
 - No surviving blocker, including any gate failure Phase E counts as a blocker.
 - Every criterion (or claimed behaviour) verified with code and evidence, left `for QA`, carried as Phase C step 2 says, or waived, as pass 1 says.
 - All earlier feedback resolved, bar the QA items Phase B leaves to QA.
-- UI screenshots as the [build rules](../maestro-working-principles/references/build.md#pull-requests) ask: a PR whose diff changes what a user sees embeds before and after screenshots, phone and desktop, with made-up data only, and the exact line `Screenshots: at <sha>`; any other PR's body says `No visible UI change`. Either missing, or that line over a diff that changes a screen, is a NO-GO line.
+- UI screenshots as the [build rules](../maestro-working-principles/references/build.md#pull-requests) ask: a PR whose diff changes what a user sees embeds before and after screenshots at the phone and desktop widths those rules set, with made-up data only, and the exact line `Screenshots: at <sha>`; any other PR's body says `No visible UI change`. Either missing, or that line over a diff that changes a screen, is a NO-GO line.
 
 Majors, minors and nits never hold a GO.
 

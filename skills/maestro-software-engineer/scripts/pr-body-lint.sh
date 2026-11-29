@@ -97,7 +97,7 @@ images=$(printf '%s\n' "$body" | grep -oiE '!\[[^]]*\]\([^)]+\)|<img[[:space:]][
 
 shots() {
 	if [ "$images" -lt 4 ]; then
-		fail "$images screenshots embedded; each changed screen needs 4 images: before and after, phone (375) and desktop (1280)"
+		fail "$images screenshots embedded; each changed screen needs 4 images: before and after, phone and desktop"
 	fi
 	if [ -z "$shotlines" ]; then
 		fail "no line 'Screenshots: at $head' on its own line"
