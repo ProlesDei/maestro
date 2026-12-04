@@ -10,7 +10,7 @@ Turn the behaviour you want into a test that fails before your change and passes
 ## Phase A: Name the behaviour
 
 1. Write one sentence: "given X, doing Y gives Z; it should give W". For a feature, one per acceptance criterion. If you can't, you don't understand it yet: read more before you write a test.
-2. Pick the path. A test path is cheap when it runs locally, finishes in about a minute and needs no production access.
+2. Pick the path. A test path is cheap when it runs locally, finishes in about a minute and needs no production access. Every test runs on sandboxed data, as **Never touch production data** in **maestro-working-principles** says.
 
 | Work | Path |
 |---|---|

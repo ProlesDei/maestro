@@ -83,6 +83,7 @@ The skills read your repo's `AGENTS.md` or `CLAUDE.md` for what's specific to yo
 
 - **The board**: which one, how agents reach it, and how they claim and release a ticket, and where each status and field lives (say, a `status:in_review` label or a `Route:` line in the body).
 - **Start the app**: the command, its port, where a worktree gets its env file and its own database, and how to run several copies at once without a clash; or that there is no app, and which commands show a change works.
+- **Sandbox and production data**: a line `Sandbox env: <vars>` naming each env var that points a run at data (or `Sandbox env: none`), and a line `Production data: <entries>` listing each real data path, database host and name, and bucket, space-separated. Every test, QA and demo run sets those vars to its own fresh state and goes through `sandbox-guard.sh`, which refuses a production entry. Without the lines, review and QA run nothing that could write data and ask you to add them.
 - **Regenerable files**: ignored files a finished worktree may lose, such as build outputs and copied env files.
 - **Harness branch prefixes**: the branch prefixes your tools give the worktrees they make, such as `claude/`, `codex/` or `t3/`, so `maestro-prune` cleans merged ones.
 - **Outside steps**: anything a person must do first, such as a VPN, a login or a feature flag.

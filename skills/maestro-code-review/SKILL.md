@@ -45,7 +45,7 @@ Follow the **maestro-working-principles** skill. A worker's output (the `Handoff
 
 ## Phase E: Run the gates
 
-1. Wait until every pass and subagent is done with `R`. In `R`, record the current sha of `origin/<main>` as `G` and merge that sha. Run main's checks from Phase A step 3, each repo-wide one through [gate.sh](../maestro-working-principles/scripts/gate.sh) as **maestro-working-principles** says. Record each command, exit code and summary. A check whose last line is `gate: load-timeout` is red: rerun it once by itself through gate.sh, and that rerun is the rerun at `H` below. A red gate is a blocker unless it fails the same way in a second detached worktree at `G`. One that goes green on a rerun at `H` runs 3 times at `G`: red in any of them makes it already red on `G`, an `urgent` follow-up for a flaky check, not this PR's blocker. Mark those gates as already red on `G`. Record that worktree's path for cleanup. If the disk fills, follow `Stop on refused` in **maestro-working-principles**. Never skip a hook or check.
+1. Wait until every pass and subagent is done with `R`. In `R`, record the current sha of `origin/<main>` as `G` and merge that sha. Run main's checks from Phase A step 3, each repo-wide one through [gate.sh](../maestro-working-principles/scripts/gate.sh), and every one on sandboxed data through [sandbox-guard.sh](../maestro-working-principles/scripts/sandbox-guard.sh), as **maestro-working-principles** says; `sandbox: undeclared` is an outside step not done (Phase F). Record each command, exit code and summary. A check whose last line is `gate: load-timeout` is red: rerun it once by itself through gate.sh, and that rerun is the rerun at `H` below. A red gate is a blocker unless it fails the same way in a second detached worktree at `G`. One that goes green on a rerun at `H` runs 3 times at `G`: red in any of them makes it already red on `G`, an `urgent` follow-up for a flaky check, not this PR's blocker. Mark those gates as already red on `G`. Record that worktree's path for cleanup. If the disk fills, follow `Stop on refused` in **maestro-working-principles**. Never skip a hook or check.
 2. Read the PR's checks for leads only. Reproduce a red check locally before it counts; a green CI run proves nothing.
 
 ## Phase F: Decide
@@ -96,7 +96,7 @@ Otherwise **NO-GO**. In report-only mode, clean up as Phase G step 5 says and gi
    For QA: <what the diff puts most at risk in the running app, one line each> | none
    Follow-ups: <each major and urgent item from ## Follow-ups, file:line, one line each> | none
    ```
-   **NO-GO.** One line per surviving blocker, and nothing else: a line the engineer must fix or answer costs a round. Every reason for the NO-GO is such a line, including a gate failure Phase E counts as a blocker, a conflict, a missing PR or an owner's no. `<n>` counts those lines. `ask-user` findings last, each as a question.
+   **NO-GO.** One line per surviving blocker, and nothing else: a line the engineer must fix or answer costs a round. Every reason for the NO-GO is such a line, including a gate failure Phase E counts as a blocker, a conflict, a missing PR or an owner's no. A write, or a try, to production data leads them as `- F<n> [blocker] <file:line | command>: writes production data: <var or entry>`. `<n>` counts those lines. `ask-user` findings last, each as a question.
    ```text
    Kickback: <n> blockers at <H>
    Verified: criteria <numbers checked and passing at H>; carried <numbers> from <comment id> | none
