@@ -190,5 +190,41 @@ for bad_arg in "verdict=GO because it looks fine" "verdict=pass" "route=Fixes th
 	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses ${bad_arg%%=*} '${bad_arg#*=}'"; else bad "stat: refuses $bad_arg"; fi
 done
 
+# sandbox-guard.sh: a run reaches no declared production data.
+sg=$repo/skills/maestro-working-principles/scripts/sandbox-guard.sh
+git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/plink"
+printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
+sgr() { (cd "$s/sg/sub" && env "$@") >"$s/out" 2>"$s/err"; }
+unset APP_DATA DB_URL DATA_DIR
+tmpd=$(mktemp -d)
+for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/prod|zz9" "a relative path into production|../../prod/db|zz9" \
+	"a symlink into production|$s/plink/x|zz9" "a path holding production|$s|zz9" "~ holding production|~|zz9" \
+	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" "a production bucket|$tmpd|s3://prod-bucket/k"; do
+	IFS='|' read -r name a d <<<"$case"
+	sgr HOME="$s" APP_DATA="$a" DB_URL="$d" bash "$sg" -- sh -c 'echo RAN'
+	if [ $? = 1 ] && ! grep -q RAN "$s/out" && last "sandbox: refused" && grep -q 'Production data entry' "$s/err" &&
+		! grep -qF -e "$a" -e "$d" "$s/err"; then ok "sandbox-guard: refuses $name"; else bad "sandbox-guard: refuses $name"; fi
+done
+sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
+if [ $? = 1 ] && ! grep -q RAN "$s/out" && grep -qx 'sandbox: unset DB_URL' "$s/err" && last "sandbox: refused"; then
+	ok "sandbox-guard: refuses an unset var"
+else bad "sandbox-guard: refuses an unset var"; fi
+sgr APP_DATA="$tmpd/data" DB_URL="postgres://localhost/app_test" bash "$sg" -- sh -c 'echo RAN; exit 7'
+if [ $? = 7 ] && grep -qx RAN "$s/out" && grep -qx 'sandbox: ok APP_DATA DB_URL' "$s/err"; then
+	ok "sandbox-guard: runs the command on a temp dir and passes its exit code"
+else bad "sandbox-guard: runs the command on a temp dir and passes its exit code"; fi
+rm "$s/sg/AGENTS.md"
+sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
+if [ $? = 3 ] && ! grep -q RAN "$s/out" && last "sandbox: undeclared"; then ok "sandbox-guard: undeclared notes run nothing"; else bad "sandbox-guard: undeclared notes run nothing"; fi
+echo 'Sandbox env: DATA_DIR' >"$s/sg/CLAUDE.md"
+sgr DATA_DIR="$tmpd" bash "$sg" -- sh -c 'echo RAN'
+if [ $? = 3 ] && last "sandbox: undeclared"; then ok "sandbox-guard: vars with no Production data line are undeclared"; else bad "sandbox-guard: vars with no Production data line are undeclared"; fi
+echo 'Sandbox env: none' >"$s/sg/CLAUDE.md"
+sgr bash "$sg" -- sh -c 'echo RAN'
+if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok none"; then ok "sandbox-guard: Sandbox env: none runs"; else bad "sandbox-guard: Sandbox env: none runs"; fi
+sgr bash "$sg" --
+if [ $? = 2 ]; then ok "sandbox-guard: usage needs a command after --"; else bad "sandbox-guard: usage needs a command after --"; fi
+rmdir "$tmpd"
+
 [ "$fail" = 0 ] && echo "ok: scripts"
 exit "$fail"
