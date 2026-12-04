@@ -199,7 +199,9 @@ unset APP_DATA DB_URL DATA_DIR
 tmpd=$(mktemp -d)
 for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/prod|zz9" "a relative path into production|../../prod/db|zz9" \
 	"a symlink into production|$s/plink/x|zz9" "a path holding production|$s|zz9" "~ holding production|~|zz9" \
-	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" "a production bucket|$tmpd|s3://prod-bucket/k"; do
+	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
+	"a production database URL with a port|$tmpd|postgresql://u:pw@DB.example.invalid:5432/app?sslmode=require" \
+	"a production database URL with a port and no scheme|$tmpd|db.example.invalid:5432/app" "a production bucket|$tmpd|s3://prod-bucket/k"; do
 	IFS='|' read -r name a d <<<"$case"
 	sgr HOME="$s" APP_DATA="$a" DB_URL="$d" bash "$sg" -- sh -c 'echo RAN'
 	if [ $? = 1 ] && ! grep -q RAN "$s/out" && last "sandbox: refused" && grep -q 'Production data entry' "$s/err" &&
@@ -209,6 +211,10 @@ sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 1 ] && ! grep -q RAN "$s/out" && grep -qx 'sandbox: unset DB_URL' "$s/err" && last "sandbox: refused"; then
 	ok "sandbox-guard: refuses an unset var"
 else bad "sandbox-guard: refuses an unset var"; fi
+for d in postgres://localhost:5432/app postgres://db.example.invalid:5432/app_test; do
+	sgr APP_DATA="$tmpd/data" DB_URL="$d" bash "$sg"
+	if [ $? = 0 ] && last "sandbox: ok APP_DATA DB_URL"; then ok "sandbox-guard: passes $d"; else bad "sandbox-guard: passes $d"; fi
+done
 sgr APP_DATA="$tmpd/data" DB_URL="postgres://localhost/app_test" bash "$sg" -- sh -c 'echo RAN; exit 7'
 if [ $? = 7 ] && grep -qx RAN "$s/out" && grep -qx 'sandbox: ok APP_DATA DB_URL' "$s/err"; then
 	ok "sandbox-guard: runs the command on a temp dir and passes its exit code"

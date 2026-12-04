@@ -9,7 +9,10 @@
 #   Production data: /srv/app/data postgres://db.internal/app s3://app-uploads
 # Every VAR that line or the arguments name must be set, non-empty and clear of
 # each Production data entry: a value may not hold an entry as a whole token,
-# and a path may not equal, sit inside or hold one once ~, relative parts and
+# nor name its host and, when the entry has one, its database or bucket path
+# (scheme, user@, :port and ?query aside, so db.internal/app refuses
+# postgres://u@db.internal:5432/app?ssl=1), and a path may not equal, sit
+# inside or hold one once ~, relative parts and
 # symlinks resolve. With a command, runs it only when all pass. Prints names
 # and entry numbers, never a value. Its own last line, on stderr: sandbox: ok |
 # refused | undeclared. Exit 0 (or the command's code); 1 refused; 2 bad usage;
@@ -119,6 +122,19 @@ has_token() { # the value holds the entry with no letter, digit, _ or - next to 
 	}'
 }
 
+same_host() { # the value names the entry's host, and its path or one under it
+	V=$1 E=$2 awk 'function split_url(s, part,    i) {
+			sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
+			i = index(s, "/"); if (i) { part[2] = substr(s, i); s = substr(s, 1, i - 1) } else part[2] = ""
+			sub(/^.*@/, "", s); sub(/:[0-9]*$/, "", s); sub(/\/+$/, "", part[2])
+			part[1] = tolower(s)
+		}
+		BEGIN {
+			split_url(ENVIRON["V"], v); split_url(ENVIRON["E"], e)
+			exit !(e[1] != "" && v[1] == e[1] && (e[2] == "" || v[2] == e[2] || index(v[2], e[2] "/") == 1))
+		}'
+}
+
 bad=
 for name in ${vars[@]+"${vars[@]}"}; do
 	eval "val=\${$name-}"
@@ -131,7 +147,7 @@ for name in ${vars[@]+"${vars[@]}"}; do
 	for entry in "${prod[@]}"; do
 		k=$((k + 1))
 		hit=
-		if has_token "$val" "$entry"; then
+		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
 			hit=1
 		elif entry_path "$entry" && value_path "$val" && overlaps "$(resolve "$val")" "$(resolve "$entry")"; then
 			hit=1
