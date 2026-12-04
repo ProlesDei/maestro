@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# sandbox-guard.sh: refuse a test, QA, demo or seed run that could reach production data.
+#
+#   sandbox-guard.sh [--notes <file>] [VAR ...] [-- <command> [args]]
+#
+# Reads two lines from the agent notes (--notes, else AGENTS.md, else
+# CLAUDE.md at the repo root), each value space-separated:
+#   Sandbox env: DATA_DIR DATABASE_URL UPLOAD_BUCKET     (or: Sandbox env: none)
+#   Production data: /srv/app/data postgres://db.internal/app s3://app-uploads
+# Every VAR that line or the arguments name must be set, non-empty and clear of
+# each Production data entry: a value may not hold an entry as a whole token,
+# nor name its host and, when the entry has one, its database or bucket path
+# (scheme, user@, :port and ?query aside, so db.internal/app refuses
+# postgres://u@db.internal:5432/app?ssl=1), and a path may not equal, sit
+# inside or hold one once ~, relative parts and
+# symlinks resolve. With a command, runs it only when all pass. Prints names
+# and entry numbers, never a value. Its own last line, on stderr: sandbox: ok |
+# refused | undeclared. Exit 0 (or the command's code); 1 refused; 2 bad usage;
+# 3 undeclared. Bash 3.2 safe.
+set -u
+
+say() { printf 'sandbox: %s\n' "$*" >&2; }
+usage() {
+	say "usage: sandbox-guard.sh [--notes <file>] [VAR ...] [-- <command> [args]]"
+	exit 2
+}
+valid_name() { case $1 in '' | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;; esac; }
+
+notes=
+vars=()
+run=
+while [ $# -gt 0 ]; do
+	case $1 in
+		--notes) [ $# -ge 2 ] || usage; notes=$2; shift 2 ;;
+		--) shift; run=1; break ;;
+		-*) usage ;;
+		*) valid_name "$1" || usage; vars+=("$1"); shift ;;
+	esac
+done
+[ -z "$run" ] || [ $# -gt 0 ] || usage
+
+if [ -z "$notes" ]; then
+	top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+	for f in AGENTS.md CLAUDE.md; do
+		if [ -f "$top/$f" ]; then notes=$top/$f; break; fi
+	done
+elif [ ! -f "$notes" ]; then
+	say "no notes file: $notes"
+	exit 2
+fi
+
+field() { # field <name>: every value on lines "<name>: ..." (a "- " or "* " bullet allowed)
+	[ -n "$notes" ] || return 0
+	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" "$notes" | tr -d '`\r'
+}
+
+set -f
+declared=
+for v in $(field 'Sandbox env'); do
+	declared=1
+	[ "$v" = none ] && continue
+	valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
+	vars+=("$v")
+done
+prod=()
+for p in $(field 'Production data'); do prod+=("$p"); done
+set +f
+
+if [ -z "$declared" ] && [ ${#vars[@]} = 0 ]; then
+	say "no 'Sandbox env:' line in ${notes:-the agent notes (none found)}"
+	say undeclared
+	exit 3
+fi
+if [ ${#vars[@]} -gt 0 ] && [ ${#prod[@]} = 0 ]; then
+	say "no 'Production data:' line in ${notes:-the agent notes (none found)}"
+	say undeclared
+	exit 3
+fi
+
+norm() { # absolute path with ., .. and // dropped
+	local out='' part IFS=/
+	set -f
+	for part in $1; do
+		case $part in '' | .) ;; ..) out=${out%/*} ;; *) out=$out/$part ;; esac
+	done
+	set +f
+	printf '%s\n' "${out:-/}"
+}
+
+resolve() { # absolute, physical path; parts that don't exist yet are kept as written
+	local p=$1 rest='' base
+	case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
+	case $p in /*) ;; *) p=$PWD/$p ;; esac
+	p=$(norm "$p")
+	while [ "$p" != / ] && [ ! -d "$p" ]; do
+		rest=/${p##*/}$rest
+		p=${p%/*}
+		[ -n "$p" ] || p=/
+	done
+	base=$(cd "$p" 2>/dev/null && pwd -P) || base=$p
+	[ "$base" = / ] && base=
+	base=$base$rest
+	printf '%s\n' "${base:-/}"
+}
+
+entry_path() { case $1 in /* | \~ | \~/*) return 0 ;; *) return 1 ;; esac; }
+value_path() { case $1 in /* | \~ | \~/* | .*) return 0 ;; *:*) return 1 ;; *) return 0 ;; esac; }
+
+overlaps() { # one path equals the other or sits inside it
+	local a=${1%/}/ b=${2%/}/
+	case $a in "$b"*) return 0 ;; esac
+	case $b in "$a"*) return 0 ;; esac
+	return 1
+}
+
+has_token() { # the value holds the entry with no letter, digit, _ or - next to it
+	V=$1 E=$2 awk 'BEGIN {
+		v = ENVIRON["V"]; e = ENVIRON["E"]; n = length(e); w = "[A-Za-z0-9_-]"
+		for (i = 1; i + n - 1 <= length(v); i++)
+			if (substr(v, i, n) == e && (i == 1 || substr(v, i - 1, 1) !~ w) && substr(v, i + n, 1) !~ w) exit 0
+		exit 1
+	}'
+}
+
+same_host() { # the value names the entry's host, and its path or one under it
+	V=$1 E=$2 awk 'function split_url(s, part,    i) {
+			sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
+			i = index(s, "/"); if (i) { part[2] = substr(s, i); s = substr(s, 1, i - 1) } else part[2] = ""
+			sub(/^.*@/, "", s); sub(/:[0-9]*$/, "", s); sub(/\/+$/, "", part[2])
+			part[1] = tolower(s)
+		}
+		BEGIN {
+			split_url(ENVIRON["V"], v); split_url(ENVIRON["E"], e)
+			exit !(e[1] != "" && v[1] == e[1] && (e[2] == "" || v[2] == e[2] || index(v[2], e[2] "/") == 1))
+		}'
+}
+
+bad=
+for name in ${vars[@]+"${vars[@]}"}; do
+	eval "val=\${$name-}"
+	if [ -z "$val" ]; then
+		say "unset $name"
+		bad=1
+		continue
+	fi
+	k=0
+	for entry in "${prod[@]}"; do
+		k=$((k + 1))
+		hit=
+		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
+			hit=1
+		elif entry_path "$entry" && value_path "$val" && overlaps "$(resolve "$val")" "$(resolve "$entry")"; then
+			hit=1
+		fi
+		if [ -n "$hit" ]; then
+			say "refused $name: matches Production data entry $k"
+			bad=1
+		fi
+	done
+done
+if [ -n "$bad" ]; then
+	say refused
+	exit 1
+fi
+if [ ${#vars[@]} = 0 ]; then say "ok none"; else say "ok ${vars[*]}"; fi
+[ -z "$run" ] || exec "$@"
+exit 0

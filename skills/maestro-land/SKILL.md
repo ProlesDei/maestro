@@ -17,7 +17,7 @@ Drive one PR with no ticket through review and QA on one head. You never merge: 
 ## Phase B: Check
 
 1. Self-review the diff as [Phase D](../maestro-software-engineer/SKILL.md#phase-d-review-your-diff) of **maestro-software-engineer** says, rating findings as [passes.md](../maestro-code-review/references/passes.md#rate-each-finding) does. Fix each blocker.
-2. Run the repo's checks through [gate.sh](../maestro-working-principles/scripts/gate.sh) until each exits 0. Push. The pushed sha is `H`.
+2. Run the repo's checks through [gate.sh](../maestro-working-principles/scripts/gate.sh) and [sandbox-guard.sh](../maestro-working-principles/scripts/sandbox-guard.sh) until each exits 0. Push. The pushed sha is `H`.
 
 ## Phase C: Review, then QA, on `H`
 

@@ -11,7 +11,7 @@ description: "Prove each acceptance criterion on running code at one commit. Use
 
 1. Check that the worktree is clean and record its head SHA. Prove the change at that commit, except for proof carried in step 4.
 2. Number each acceptance criterion from the ticket on the ticket board.
-3. Read how the project runs in the agent notes. Then check each step there that needs a person and that this proof needs, as **maestro-working-principles** says; one not done: prove each claim that doesn't need it, mark the rest `not checked: outside step`, and write the block up as it says.
+3. Read how the project runs in the agent notes. Then check each step there that needs a person and that this proof needs, as **maestro-working-principles** says; one not done: prove each claim that doesn't need it, mark the rest `not checked: outside step`, and write the block up as it says. Run every proof on sandboxed data, as its **Never touch production data** rule says.
 4. On a rerun after a `Kickback:`, prove only what changed: each item it names, and each criterion whose code, or anything it calls, changed since the sha of the latest `Handoff:`. Mark the rest `carried: <that sha>`; it counts as a pass. Never prove a criterion again that nothing touched.
 5. Save each file as `<n>-<slug>.<ext>` in `maestro/evidence/<id>/<sha>/` under the Git common directory, so a rerun's proof never mixes with an older commit's.
 

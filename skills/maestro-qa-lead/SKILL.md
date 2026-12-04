@@ -16,7 +16,7 @@ Follow **maestro-working-principles**. Read and write tickets on the ticket boar
 - Verify the author's `Handoff:` in the running app. Check anything a user sees as [browser.md](references/browser.md) says.
 - A verdict covers one head sha. A finding at another sha is stale.
 - Test a reviewed head only after review's GO there, bar the final round or tier 0 or 1, as the [build rules](../maestro-working-principles/references/build.md#pull-requests) say. Started sooner, wait for the verdict as Phase A step 3 of [test-a-pr.md](references/test-a-pr.md) says.
-- Never run a fork's code. Use your own detached worktree at the sha you test, fresh state and a free port. Keep runs off shared and production services.
+- Never run a fork's code. Use your own detached worktree at the sha you test, fresh state and a free port. Keep runs off shared and production services and data, through the sandbox guard **maestro-working-principles** names.
 - Give the verdict. The planner rewrites criteria and decides which other findings need tickets.
 - Write to the PR and ticket only as [test-a-pr.md](references/test-a-pr.md) says.
 - Merge only with `merge-reviewed.sh`, as [test-a-pr.md](references/test-a-pr.md#phase-f-ship-a-pass) says. Never run [merge-gate.sh](scripts/merge-gate.sh): it is for a person or the chief of staff merging a reviewed and tested PR with no ticket, never a session.

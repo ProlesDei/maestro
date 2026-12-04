@@ -43,7 +43,7 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 ## Phase C: Set up what ships
 
 1. For docs or inert config, go straight to the changed artifact and the checks unless step 5 applies. For a running product, build and start it the way production does: production mode, real config shape, migrations run, real services in place of mocks where the project can run them. Note each way your setup still differs from production.
-2. Keep state private: a new data dir or database, a free port, a browser profile of your own, and test accounts you create. Use a shared test account read-only. Never touch a shared or production service.
+2. Keep state private: a new data dir or database, a free port, a browser profile of your own, and test accounts you create. Use a shared test account read-only. Never touch a shared or production service. Point the agent notes' `Sandbox env:` vars at that state and start every build, seed, run and check through [sandbox-guard.sh](../../maestro-working-principles/scripts/sandbox-guard.sh), as **Never touch production data** in **maestro-working-principles** says. On `sandbox: undeclared`, escalate as Phase D step 8 says, asking "declare Sandbox env and Production data in the agent notes, then send QA again?".
 3. At tier 2, start the main branch first on that state, make the data the change touches, stop it, then start `H` on the same data.
 4. If it won't build or start, that is a fail: keep the command and the error line. One that died of a full disk is no verdict: stop as the `Stop on refused` rule of **maestro-working-principles** says, after Phase E step 2, and reply `test: blocked: <id | PR url> at <H>` with `infra block: disk full` under `Answer:`.
 5. If the diff changes README or agent note setup or startup steps, clone `H` merged with `G` into a new temp folder outside the repo.
@@ -67,6 +67,8 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 
    For reviewed PRs, fail a criterion that fails on an input it names or is `not checked` or `not checkable`. Fail regressions, lost or wrong data, data shown to the wrong user, security holes untrusted input can reach, and secrets in what ships or what it prints. Fail crashes or hangs on a criterion or critical flow's path and input, broken upgrades or rollbacks, setup failures under Phase C step 5, and red checks under Phase D step 5.
 
+   On either route, fail any write, or try, to production data during your run, listed first as `writes production data: <var or entry>`.
+
    On either route, fail a PR with a visible UI change whose body lacks the before and after screenshots the [build rules](../../maestro-working-principles/references/build.md#pull-requests) ask for (each changed screen, phone and desktop, made-up data only), that shows real customer or client data, or whose after shots don't match `H`: its `Screenshots: at <sha>` line is missing or names an older sha and a commit since changes what a screen shows, or your own screenshots at `H` differ. The fail asks the engineer to retake them at `H`. A sha shown only elsewhere, such as a table header, is no `Screenshots:` line: if it names `H` and your own screenshots match, the fail asks only to add the line, not to retake them. A body that says `No visible UI change` over a diff that changes a screen fails the same way.
 
    Pass otherwise. If unsure whether a finding counts as a fail, fail at tier 2 or if it may involve a security hole or lost or leaked data. A `waived` or `carried` check cannot fail. List other findings under `New tickets:`, split by `;`, worst first, with where to see each one. Mark those that need prompt action `urgent`. The planner files them, and review's `Follow-ups:`, as tickets.
@@ -76,7 +78,7 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 
    ```text
    QA: pass at <H> (PR <url>), tier <n>, on <main> at <G>
-   Setup: <build, data and services used; each way it differs from production>
+   Setup: <build, data and services used; the sandbox guard's last line; each way it differs from production>
    - 1 pass: <proof>: <excerpt or screenshot path>
    - 2 fail: steps <exact, from a fresh start>; expected <...>; actual <quoted>; on main: <same | works>; rate <n/3>; evidence <path>
    - 3 not checked: <why> | not checkable: <question> | waived: <answer comment id> | carried: <K>, <comment id>
