@@ -24,8 +24,9 @@
 #     to design-spec.txt and card.txt in the run folder, for the session
 #     to post on the ticket. Prints pr=, sha=, spec=, card=, ok=1.
 #
-# Run it inside the repo, any worktree. Needs git and gh. Exit 1: any
-# other failure; a rerun with the same run folder pushes no new commit
+# Run it inside the repo, any worktree. Needs git and gh. Exit 7, after
+# the spec checks: origin isn't on GitHub or gh is missing
+# (on-github.sh). Exit 1: any other failure; a rerun with the same run folder pushes no new commit
 # and opens no second PR.
 set -euo pipefail
 unset CDPATH
@@ -85,7 +86,8 @@ ls "$dir"/sheet-*.png >/dev/null 2>&1 || probs+=("no sheet-*.png in the run fold
 # The pick's shots and every direction's clips, the pick's first: a clip
 # of a page that is no direction (a probe, a dropped C) stays out. A
 # strip is for the session that made it, not the owner.
-lp=${pick,,}
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+lp=$(lower "$pick")
 stills=() clips=()
 if [ -n "$pick" ]; then
 	shopt -s nullglob
@@ -98,12 +100,12 @@ if [ -n "$pick" ]; then
 	n_pick=${#clips[@]}
 	for f in "$dir"/*-motion.png; do
 		b=${f##*/}
-		[[ ${b:1:1} == [-+] ]] && [ "${b:0:1}" != "$lp" ] && grep -qx "${b:0:1}" <<<"${dirs,,}" && clips+=("$f")
+		[[ ${b:1:1} == [-+] ]] && [ "${b:0:1}" != "$lp" ] && grep -qx "${b:0:1}" <<<"$(lower "$dirs")" && clips+=("$f")
 	done
 	shopt -u nullglob
 	[ ${#stills[@]} -gt 0 ] || probs+=("no $lp-*.png shots of the pick in the run folder")
 	motion=$(value Motion)
-	if [[ ${motion,,} =~ ^none[[:space:][:punct:]]*$ ]]; then
+	if [[ $(lower "$motion") =~ ^none[[:space:][:punct:]]*$ ]]; then
 		# A spec with no motion shows none: clips from exploring would
 		# show the owner motion the design dropped.
 		clips=()
@@ -119,6 +121,7 @@ fi
 
 stop() { echo "stop=$1"; exit 3; }
 [[ $title == Design:* ]] || stop "$id is not a Design: ticket"
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" design-pr || exit
 
 # The base branch the agent notes declare, else the remote's default.
 [[ -n $base ]] || base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||

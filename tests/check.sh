@@ -11,6 +11,11 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   echo "skip shellcheck: not installed"
 fi
+shipped=$(printf '%s\n' $scripts | grep -E '^(install\.sh|skills/)')
+bash4='\$\{[#!]?[A-Za-z0-9_@*]+(\[[^]]*\])?(\^|,)|\b(declare|local|typeset)[[:space:]]+-[A-Za-z]*A|\b(mapfile|readarray)\b|\|&'
+if grep -nE "$bash4" $shipped | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
+  bad "bash 4 only constructs above (\${x,,}, \${x^^}, declare -A, mapfile, readarray, |&); stock macOS bash is 3.2"
+fi
 out=$(bash tests/wait-review.sh 2>&1) || { echo "$out"; bad tests/wait-review.sh; }
 
 if git ls-files -z | xargs -0 grep -lP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]' 2>/dev/null; then

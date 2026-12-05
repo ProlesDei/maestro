@@ -14,8 +14,9 @@
 # Exit 0: posted, the comment id on stdout; 1: refused and nothing
 # posted: the first line has no such form, names another sha, or the PR's
 # head isn't <head-sha>; 2: usage; 6: gh couldn't read the PR or post the
-# comment, so read the PR's comments before trying again. Each but 0 and 2
-# gives its reason in one stderr line.
+# comment, so read the PR's comments before trying again; 7: origin isn't
+# on GitHub or gh is missing (on-github.sh), so post the note by hand.
+# Each but 0 and 2 gives its reason in one stderr line.
 set -euo pipefail
 die() { echo "post-verdict: $2" >&2; exit "$1"; }
 moved=
@@ -23,6 +24,7 @@ if [[ ${1-} == --head-moved ]]; then moved=1; shift; fi
 [[ $# == 3 ]] || die 2 'usage: post-verdict.sh [--head-moved] <pr> <head-sha> <verdict-file | ->'
 pr=$1 head=$2 src=$3
 [[ $pr =~ ^[0-9]+$ && $head =~ ^[0-9a-f]{40}$ ]] || die 2 'bad argument: pr is a number, head-sha 40 hex'
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" post-verdict || exit
 tmp=$(mktemp) || die 6 "couldn't make a temp file"
 trap 'rm -f "$tmp"' EXIT
 if [[ $src == - ]]; then cat >"$tmp"; else [[ -f $src ]] || die 2 "no file $src"; cat -- "$src" >"$tmp"; fi

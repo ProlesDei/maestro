@@ -23,8 +23,8 @@
 # Exit 0: merged, the merge commit on stdout (--dry-run: the command);
 # 1: refused, a check above failed; 2: usage; 5: not merged (queued,
 # auto-merge or refused), with gh's reason; 6: gh couldn't read the
-# state, so reread the PR. Each but 0 and 2 gives its reason in one
-# stderr line.
+# state, so reread the PR; 7: origin isn't on GitHub or gh is missing
+# (on-github.sh). Each but 0 and 2 gives its reason in one stderr line.
 set -euo pipefail
 die() { echo "merge-gate: $2" >&2; exit "$1"; }
 dry='' spec=''
@@ -38,6 +38,7 @@ while [[ ${1-} == --* ]]; do
 done
 [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || die 2 'usage: merge-gate.sh [--dry-run] [--spec] <pr>'
 pr=$1
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" merge-gate || exit
 fields=state,headRefOid,baseRefName,isCrossRepository,mergeCommit
 view=$(gh pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
 main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
