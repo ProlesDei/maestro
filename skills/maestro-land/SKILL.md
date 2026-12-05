@@ -21,10 +21,10 @@ Drive one PR with no ticket through review and QA on one head. You never merge: 
 
 ## Phase C: Review, then QA, on `H`
 
-1. Start `maestro-code-review <PR>` in a fresh session or subagent that sees none of your notes.
+1. Run review in a fresh session or subagent that sees none of your notes: have it read [maestro-code-review's SKILL.md](../maestro-code-review/SKILL.md) and follow it for `<PR>`. That skill only starts by a person's call, so a session can't start it by name.
 2. Each verdict, review's and QA's, goes on the PR before your next commit, posted with [post-verdict.sh](../maestro-working-principles/scripts/post-verdict.sh). Post any a run handed back unposted.
 3. **Kickback**: fix or answer each blocker as Phase D step 4 of **maestro-software-engineer** says, rerun Phase B, and go back to step 1. Review caps the loop: `round_cap` Kickbacks, or two on one criterion or function, then a round-cap `Escalation:` from [review-prep.sh](../maestro-code-review/scripts/review-prep.sh); after it, review checks only the blockers still standing and posts `Rereview:`.
-4. **GO at `H`**: start `maestro-qa-lead <PR>` in another fresh session, at `H`, when the [build rules](../maestro-working-principles/references/build.md#pull-requests) allow: after the GO, or alongside review on the final round or at tier 0 or 1.
+4. **GO at `H`**: run QA the same way in another fresh session, at `H`, from [maestro-qa-lead's SKILL.md](../maestro-qa-lead/SKILL.md) for `<PR>`, when the [build rules](../maestro-working-principles/references/build.md#pull-requests) allow: after the GO, or alongside review on the final round or at tier 0 or 1.
 5. **QA fail**: fix it as step 3 says and go back to step 1; a new head needs review first.
 6. **Escalation**, review's or QA's: stop. A rerun with `--approved` or `--drop` from the ruling starts at step 1; a ruling to re-plan goes on the PR first as a comment opening `Answer: re-plan: <why>`, so the next review is full.
 7. Stop once review's GO (or `Rereview: pass`) and QA's pass both name `H`.

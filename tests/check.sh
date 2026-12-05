@@ -61,6 +61,15 @@ for f in files:
     for name in sorted(set(re.findall(r'\*\*(maestro-[a-z-]+)\*\*', text)) & manual - {own}):
         if not re.search(r'\]\([^)]*' + re.escape(name) + r'/', text):
             print(f'FAIL {f}: names manual-only {name} without a link into its folder'); bad = 1
+call = re.compile(r'\b(?:start|run|invoke|launch|call|spawn)s?\s+(?:a |an |the )?[`*/$]*(maestro-[a-z-]+)', re.I)
+for f in files:
+    if not f.startswith('skills/') or f == 'skills/README.md':
+        continue
+    own = f.split('/')[1]
+    for i, line in enumerate(open(f, encoding='utf-8'), 1):
+        for name in sorted({m.group(1) for m in call.finditer(line)} & manual - {own}):
+            if not re.search(r'\]\([^)]*' + re.escape(name) + r'/SKILL\.md', line):
+                print(f'FAIL {f}:{i}: tells agents to start {name}, which only a person can start; link its SKILL.md to read and follow'); bad = 1
 sys.exit(bad)
 EOF
 

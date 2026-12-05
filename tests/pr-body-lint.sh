@@ -18,6 +18,7 @@ head=$(git rev-parse HEAD)
 img='![shot](https://example.com/a.png)'
 shots="$img $img
 $img $img"
+rv='Revert: git revert -m1 <merge>'
 
 mkdir "$s/bin"
 cat > "$s/bin/gh" <<'GH'
@@ -47,14 +48,24 @@ check() {
 
 git checkout -q "$api"
 check "non-UI with the line" 0 '^ok$' "Fix it.
-No visible UI change" --file "$s/body.md" --diff-from main
+No visible UI change
+$rv" --file "$s/body.md" --diff-from main
 check "non-UI without the line" 1 "^fail no line 'No visible UI change'" "Fix it." --file "$s/body.md" --diff-from main
 check "non-UI with the line inline" 1 '^fail .*whole line' "Fix it. No visible UI change." --file "$s/body.md" --diff-from main
-check "non-UI with CRLF line" 0 '^ok$' "Fix it."$'\r\n'"No visible UI change"$'\r' --file "$s/body.md" --diff-from main
+check "non-UI with CRLF line" 0 '^ok$' "Fix it."$'\r\n'"No visible UI change"$'\r\n'"$rv"$'\r' --file "$s/body.md" --diff-from main
+check "no Revert line" 1 "^fail no line 'Revert: <how to undo this change>'" "Fix it.
+No visible UI change" --file "$s/body.md" --diff-from main
+check "bulleted Revert line" 1 "^fail 'Revert:' must open its own line" "No visible UI change
+- Revert: git revert -m1 <merge>" --file "$s/body.md" --diff-from main
+check "empty Revert line" 1 "^fail 'Revert:' must open its own line" "No visible UI change
+Revert:" --file "$s/body.md" --diff-from main
+check "Revert line with a migration to undo" 0 '^ok$' "No visible UI change
+Revert: git revert -m1 <merge>, then run the down migration 0042" --file "$s/body.md" --diff-from main
 git checkout -q "$head"
 check "UI with screenshots and sha" 0 '^ok$' "Before and after:
 $shots
-Screenshots: at $head" --file "$s/body.md" --diff-from main
+Screenshots: at $head
+$rv" --file "$s/body.md" --diff-from main
 check "UI missing the sha line" 1 "^fail UI files changed: src/components/Card.tsx; .*'Screenshots: at $head'" "$shots" --file "$s/body.md" --diff-from main
 check "UI with neither line" 1 "^fail UI files changed: src/components/Card.tsx; .*No visible UI change'$" "Restyle the card." --file "$s/body.md" --diff-from main
 check "UI sha not the head" 1 "^fail 'Screenshots: at $api' isn't the head" "$shots
@@ -64,23 +75,34 @@ Screenshots: at ${head:0:7}" --file "$s/body.md" --diff-from main
 check "UI with too few images" 1 '^fail 2 screenshots' "$img $img
 Screenshots: at $head" --file "$s/body.md" --diff-from main
 check "UI saying no UI change warns" 0 '^warn says No visible UI change.*Card.tsx' "Rename a prop.
-No visible UI change" --file "$s/body.md" --diff-from main
-check "UI saying no UI change passes" 0 '^ok$' "No visible UI change" --file "$s/body.md" --diff-from main
+No visible UI change
+$rv" --file "$s/body.md" --diff-from main
+check "UI saying no UI change passes" 0 '^ok$' "No visible UI change
+$rv" --file "$s/body.md" --diff-from main
 check "UI sha with trailing space" 1 '^fail .*spaces around the sha' "$shots
 Screenshots: at $head " --file "$s/body.md" --diff-from main
 check "backticked line" 1 '^fail .*no backticks' "\`No visible UI change\`" --file "$s/body.md" --diff-from main
 check "UI in the default base" 0 '^ok$' "$shots
-Screenshots: at $head" --file "$s/body.md"
+Screenshots: at $head
+$rv" --file "$s/body.md"
+git push -q origin "$head:refs/heads/development" && git fetch -q origin
+echo 'Base branch: development' > AGENTS.md
+check "the notes' Base branch is the default base" 1 "^fail no line 'No visible UI change'" "Fix it.
+$rv" --file "$s/body.md"
+rm AGENTS.md
 
 export GH_HEAD=$head GH_FILES="src/lib.ts"
-check "gh: non-UI with the line" 0 '^ok$' "No visible UI change" 7
+check "gh: non-UI with the line" 0 '^ok$' "No visible UI change
+$rv" 7
 check "gh: non-UI without the line" 1 '^fail no line' "nothing" 7
 GH_FILES="src/lib.ts
 app/page.ts"
-check "gh: maybe-UI warns" 0 'warn .*app/page.ts' "No visible UI change" 7
+check "gh: maybe-UI warns" 0 'warn .*app/page.ts' "No visible UI change
+$rv" 7
 GH_FILES="web/index.html"
 check "gh: UI ok" 0 '^ok$' "$shots
-Screenshots: at $head" 7
+Screenshots: at $head
+$rv" 7
 check "gh: UI sha not the head" 1 "isn't the head" "$shots
 Screenshots: at $api" 7
 check "gh: diff from git" 1 '^fail UI files changed: src/components/Card.tsx' "nothing" 7 --diff-from main

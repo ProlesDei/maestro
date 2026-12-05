@@ -29,7 +29,7 @@ your-repo/
 |---|---|
 | Bash 4.4+ (macOS ships 3.2: `brew install bash`), Git 2.38+, jq 1.5+ | the skills' scripts |
 | `gh`, signed in to an account that can push, comment on PRs and merge | engineers open PRs; review and QA comment; QA merges |
-| A GitHub `origin`; PRs from branches in the same repo into its default branch; branch rules that allow a merge commit without a merge queue | review and QA refuse anything else |
+| A GitHub `origin`; PRs from branches in the same repo into its default branch, or the base branch your agent notes declare; branch rules that allow a merge commit without a merge queue | review and QA refuse anything else |
 | Branch rules that don't require an approving review or an up-to-date branch | verdicts are PR comments, and every session posts as one account |
 | Required status checks green on the PR's head before QA merges | QA merges without admin rights, so a red check stops the merge |
 | Node 18+ and `playwright-cli` with Playwright's Chromium | checking anything a user sees |
@@ -84,6 +84,7 @@ The skills read your repo's `AGENTS.md` or `CLAUDE.md` for what's specific to yo
 - **The board**: which one, how agents reach it, and how they claim and release a ticket, and where each status and field lives (say, a `status:in_review` label or a `Route:` line in the body).
 - **Start the app**: the command, its port, where a worktree gets its env file and its own database, and how to run several copies at once without a clash; or that there is no app, and which commands show a change works.
 - **Sandbox and production data**: a line `Sandbox env: <vars>` naming each env var that points a run at data (or `Sandbox env: none`), and a line `Production data: <entries>` listing each real data path, database host and name, and bucket, space-separated. Every test, QA and demo run sets those vars to its own fresh state and goes through `sandbox-guard.sh`, which refuses a production entry. Without the lines, review and QA run nothing that could write data and ask you to add them.
+- **Base branch**, if PRs target an integration branch rather than the default branch: a line `Base branch: development`. Review, QA, prune and the merge gate then use it as the main branch.
 - **Regenerable files**: ignored files a finished worktree may lose, such as build outputs and copied env files.
 - **Harness branch prefixes**: the branch prefixes your tools give the worktrees they make, such as `claude/`, `codex/` or `t3/`, so `maestro-prune` cleans merged ones.
 - **Outside steps**: anything a person must do first, such as a VPN, a login or a feature flag.

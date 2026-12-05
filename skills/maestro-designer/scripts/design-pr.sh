@@ -120,6 +120,9 @@ fi
 stop() { echo "stop=$1"; exit 3; }
 [[ $title == Design:* ]] || stop "$id is not a Design: ticket"
 
+# The base branch the agent notes declare, else the remote's default.
+[[ -n $base ]] || base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
+	die 2 "the agent notes' Base branch: line names no valid branch"
 if [ -z "$base" ]; then
 	base=$(git ls-remote --symref origin HEAD 2>/dev/null |
 		sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p' || true)

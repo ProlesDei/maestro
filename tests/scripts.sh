@@ -111,6 +111,8 @@ rounds 0 "a sha-less Kickback and one at a sha count as two" "Kickback: 2 blocke
 rounds 1 "one sha kicked back twice counts once" "Kickback: 1 blocker at $sha" "Kickback: 1 blocker at $sha"
 rounds 0 "after a round cap, a sha-less Kickback counts again" "Kickback: x" "Escalation: review at $sha: round cap" "Kickback: y"
 rounds 2 "QA's Kickbacks don't count" "Kickback: QA fail at $sha: broke"
+rounds 0 "a Review: NO-GO and a bare NO-GO count as Kickbacks" "Review: NO-GO at $sha" "NO-GO at 89abcdef0123456789abcdef0123456789abcdef"
+rounds 1 "a bare NO-GO in bold counts; NO-GOOD doesn't" "**NO-GO** at $sha" "NO-GOOD at 89abcdef0123456789abcdef0123456789abcdef"
 
 # rounds and blockers_seen: review's round, 1-based, and the blockers its
 # earlier Kickbacks raised. They count only; no verdict reads them.
@@ -130,6 +132,11 @@ seen 2 3 "a Kickback posted again at one sha counts once" "Kickback: 3 blockers 
 seen 3 3 "a round cap doesn't reset the count" "Kickback: 3 blockers at $sha" "Escalation: review at $sha: round cap" "Kickback: x"
 seen 2 1 "QA's Kickbacks and a Kickback at the head itself don't count" "Kickback: QA fail at $sha: broke" "Kickback: 1 blockers at $sha2" "Kickback: 4 blockers at $H"
 if grep -qx 'rounds_left=0' "$s/out" && grep -qx 'mode=incremental' "$s/out"; then ok "review-prep: the old keys still print"; else bad "review-prep: the old keys still print"; fi
+sha3=fedcba9876543210fedcba9876543210fedcba98
+seen 4 3 "every NO-GO form counts a round, singular blocker too" "Kickback: 1 blocker at $sha" "**NO-GO** at $sha2" "Review: NO-GO, 2 blockers at $sha3"
+if grep -qx 'maestro_version=none' "$s/out" && ! grep -q '^maestro_version_warn=' "$s/out"; then
+	ok "review-prep: prints maestro_version=none for a repo with no install"
+else bad "review-prep: prints maestro_version=none for a repo with no install"; fi
 
 # keys <name> <want key=value>... -- <comment body>...: prep prints each.
 keys() {
@@ -170,6 +177,7 @@ keys "a round cap after a re-plan is verify-only again" verify_only=yes -- \
 	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap" "Answer: re-plan: x" "Escalation: review at $base: round cap"
 cap=("Kickback: 1 blockers at $base" "Escalation: review at $base: round cap")
 keys "a Rereview with blockers keeps verify-only" verify_only=yes -- "${cap[@]}" "Rereview: 1 blockers at $base"
+keys "a Review: NO-GO or bare NO-GO keeps verify-only" verify_only=yes -- "${cap[@]}" "Review: NO-GO at $base" "NO-GO at $base"
 keys "a Rereview: pass ends the round cap" verify_only=no mode=incremental -- "${cap[@]}" "Rereview: pass at $base (PR u), gated on $base"
 keys "a GO after --drop ends the round cap" verify_only=no mode=incremental -- "${cap[@]}" "Review: GO at $base (PR u), tier 1, gated on $base"
 keys "a QA fail after the round cap gets a normal review" verify_only=no mode=incremental -- "${cap[@]}" "Rereview: pass at $base (PR u)" "Kickback: QA fail at $base: broke"
@@ -200,6 +208,43 @@ jq '.headRefName = "maestro/x" | .isCrossRepository = true' "$s/fx/pr.json" >"$s
 if grep -qx 'stop=fork' "$s/out" && grep -qx 'ticket_branch=no' "$s/out" && grep -qx 'phases=A B1 B2 B3 B4 C D E F G' "$s/out"; then
 	ok "review-prep: a fork's stop prints ticket_branch=no"
 else bad "review-prep: a fork's stop prints ticket_branch=no"; fi
+
+# Base branch: notes that declare an integration branch make it main;
+# without them, the stop says how to declare it.
+(cd "$s/w" && git push -q origin main:development)
+jq '.headRefName = "maestro/x" | .isCrossRepository = false | .baseRefName = "development"' "$s/fx/pr.json" >"$s/fx/pr.tmp" && mv "$s/fx/pr.tmp" "$s/fx/pr.json"
+echo '[]' >"$s/fx/comments.json"
+printf '# Notes\n\n- Base branch: `development`\n' >"$s/w/AGENTS.md"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1) >"$s/out" 2>"$s/err"
+if grep -qx 'stop=none' "$s/out" && grep -qx 'main=development' "$s/out" && grep -qx 'base=development' "$s/out"; then
+	ok "review-prep: a Base branch: line in the notes makes development main"
+else bad "review-prep: a Base branch: line in the notes makes development main"; fi
+git -C "$s/w" worktree prune
+rm "$s/w/AGENTS.md"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1) >"$s/out" 2>"$s/err"
+if grep -q "^stop=base development isn't main; .*\"Base branch: development\"" "$s/out"; then
+	ok "review-prep: with no Base branch: line, the base stop says how to declare it"
+else bad "review-prep: with no Base branch: line, the base stop says how to declare it"; fi
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+if grep -qx "stop=base development isn't main" "$s/out"; then ok "review-prep: a base given as an argument stops with no hint"; else bad "review-prep: a base given as an argument stops with no hint"; fi
+echo 'Base branch: bad..name' >"$s/w/CLAUDE.md"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1) >"$s/out" 2>"$s/err"
+if [ $? = 2 ] && grep -q 'invalid branch' "$s/err"; then ok "review-prep: an invalid Base branch: line exits 2"; else bad "review-prep: an invalid Base branch: line exits 2"; fi
+rm "$s/w/CLAUDE.md"
+
+# maestro_version: main's .maestro/VERSION, with a warning, never a stop,
+# when the install the script runs from names another.
+mkdir -p "$s/inst/.maestro/skills"
+cp -R "$repo/skills/maestro-code-review" "$repo/skills/maestro-working-principles" "$s/inst/.maestro/skills/"
+echo x >"$s/inst/.maestro/manifest" && echo old0 >"$s/inst/.maestro/VERSION"
+(cd "$s/w" && git checkout -q main && mkdir .maestro && echo new1 >.maestro/VERSION && git add .maestro &&
+	git commit -qm install && git push -q origin main && git checkout -q maestro/x)
+jq '.baseRefName = "main"' "$s/fx/pr.json" >"$s/fx/pr.tmp" && mv "$s/fx/pr.tmp" "$s/fx/pr.json"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$s/inst/.maestro/skills/maestro-code-review/scripts/review-prep.sh" 1 main) >"$s/out" 2>"$s/err"
+if grep -qx 'stop=none' "$s/out" && grep -qx 'maestro_version=new1' "$s/out" && grep -q '^maestro_version_warn=main has Maestro new1, but this script is old0' "$s/out"; then
+	ok "review-prep: warns, without stopping, when main's Maestro install differs from the script's"
+else bad "review-prep: warns, without stopping, when main's Maestro install differs from the script's"; fi
+git -C "$s/w" worktree prune
 
 # stat.sh: one JSON line per run in the git common dir's stats.jsonl.
 st=$repo/skills/maestro-working-principles/scripts/stat.sh

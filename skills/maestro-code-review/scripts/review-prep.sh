@@ -47,7 +47,7 @@ if [ "${1-}" = --qa ]; then
 fi
 [ $# -ge 1 ] && [ $# -le 2 ] || die 2 "usage: review-prep.sh [--qa] <PR number | maestro/<name>> [base]"
 target=$1
-main=${2-}
+main=${2-} given=${2-}
 
 # 4.4: "${a[@]}" of an empty array under set -u.
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || die 1 "needs bash 4.4 or later (macOS: brew install bash)"
@@ -65,6 +65,13 @@ git --attr-source="$empty" rev-parse --git-dir >/dev/null 2>&1 && attrs=(--attr-
 gd() { git -c core.quotePath=false -c core.attributesFile=/dev/null "${attrs[@]}" diff-tree -r -M "$@"; }
 
 mainwt=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# The base branch: the argument, else the one the agent notes declare in
+# a "Base branch: <name>" line, else the remote's default branch.
+declared=
+[ -n "$main" ] || declared=$(bash "$here/../../maestro-working-principles/scripts/base-branch.sh") ||
+	die 2 "the agent notes' Base branch: line names no valid branch"
+main=${main:-$declared}
 if [ -z "$main" ]; then
 	# The main branch, from the remote's default branch, never the PR's tree:
 	# GitHub's answer, else origin/HEAD, which goes stale when the default
@@ -243,6 +250,8 @@ elif [ "$state" = MERGED ]; then
 	stop+=$'\n'"merge_commit=$(jq -r '.mergeCommit.oid // "none"' <<<"$view")"$'\n'"remote_branch=$rb"
 elif [ "$base" != "$main" ]; then
 	stop="base $base isn't $main"
+	[ -n "$declared$given" ] ||
+		stop+="; if PRs here target $base, add the line \"Base branch: $base\" to the agent notes (AGENTS.md)"
 fi
 if [ -n "$stop" ]; then
 	pkeys
@@ -267,6 +276,12 @@ git cat-file -e "$H^{commit}" 2>/dev/null || retry git fetch -q origin "pull/$pr
 	die 1 "can't fetch PR $pr's head $H"
 tip=$(git rev-parse -q --verify "refs/remotes/origin/$main^{commit}") || die 1 "no origin/$main after the fetch"
 load_rules
+# The Maestro install main holds, its .maestro/VERSION, and the version
+# of the install this script runs from, when it runs from one. Shas
+# have no order offline, so a mismatch only warns.
+mver=$(git cat-file blob "$tip:.maestro/VERSION" 2>/dev/null | head -n 1) || mver=
+own=
+[ ! -f "$here/../../../manifest" ] || own=$(head -n 1 "$here/../../../VERSION" 2>/dev/null) || own=
 
 S=$(date +%s)
 id=pr-$pr
@@ -357,13 +372,14 @@ numstat() {
 numstat "$B" "$H" >"$C/files.txt"
 lines=$n_lines nfiles=$n_files binary=$n_binary tier2=$n_tier2
 
-# K: the sha after the first "at" in review's latest verdict, a Review:
-# or a Kickback: that isn't a Kickback: QA fail, from PR comments by the
+# K: the sha after the first "at" in review's latest verdict, a Review:,
+# a Kickback: that isn't a Kickback: QA fail or a bare NO-GO, from PR
+# comments by the
 # repo's owner, members or collaborators, since anyone can comment on a
 # public PR, or by the gh user this runs as, whom every Maestro session
 # posts as: a member who keeps that private shows as a CONTRIBUTOR. QA
 # reads no diff, so its kickback is never a base.
-verdict='startswith("Review:") or test("^Rereview: (pass|[0-9]+ blockers) at ") or (startswith("Kickback:") and (startswith("Kickback: QA fail") | not))'
+verdict='startswith("Review:") or test("^NO-GO(\\W|$)") or test("^Rereview: (pass|[0-9]+ blockers?) at ") or (startswith("Kickback:") and (startswith("Kickback: QA fail") | not))'
 me=$(gh api user --jq .login 2>/dev/null) && [ -n "$me" ] || die 1 "gh couldn't read its own login"
 comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 1 "gh couldn't read PR $pr's comments"
 trusted='.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body'
@@ -420,7 +436,10 @@ if [[ $rules =~ $re ]]; then
 	round_cap=${BASH_REMATCH[2]}
 	[[ $round_cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $round_cap isn't 1 to 9"
 fi
-# rounds_left: review Kickbacks left before a NO-GO must escalate.
+# rounds_left: review Kickbacks left before a NO-GO must escalate. A
+# Kickback is any NO-GO form the skills read: post-verdict.sh's
+# "Kickback: <n> blocker(s)", or wait-review.sh's older "Review: NO-GO",
+# "Review: blockers" and a bare "NO-GO"; never a Kickback: QA fail.
 # round_cap, less one per sha review kicked back at; after its latest
 # round-cap escalation, one, less those since. A Rereview: <n> blockers
 # counts as a Kickback. Kickbacks that name no sha still count, so a
@@ -428,7 +447,8 @@ fi
 # kicked: the blocker classes review's Kickbacks named since that
 # escalation; one class named at two shas leaves no round left.
 # verify_only: review's latest round cap still holds, and the delta is
-# small, so review checks only the blockers still standing. A Review:, a
+# small, so review checks only the blockers still standing. A Review:
+# other than a NO-GO form, a
 # Rereview: pass, a Kickback: QA fail or a comment opening
 # `Answer: re-plan` after it ends the cap: the next review is a normal one. final_round: the next
 # review is the last before an escalation, rounds_left=0 or the one more
@@ -436,17 +456,17 @@ fi
 # rounds: this review's round, 1-based: one more than the shas review
 # kicked back at, keyed as above but never reset by a round cap, or that
 # many when one of them is H. blockers_seen: the <n> of the first
-# "Kickback: <n> blockers" at each of those shas but H. Both only count;
+# "<n> blocker(s)" at each of those shas but H. Both only count;
 # no verdict reads them.
-rounds_left=$round_cap seen=" " final_round=no all=" " rounds=1 blockers_seen=0 kre='^Kickback: ([0-9]+) blocker'
+rounds_left=$round_cap seen=" " final_round=no all=" " rounds=1 blockers_seen=0 kre='^[^0-9]*([0-9]+) blockers?([^[:alnum:]]|$)'
 capped=no kicked='' repeat=''
 declare -A ksha=()
 while IFS= read -r l; do
 	IFS= read -r cl <&3 || cl=
 	case $l in
 	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes capped=yes kicked='' repeat='' ksha=() ;;
-	"Answer: re-plan"* | "Review:"* | "Rereview: pass"* | "Kickback: QA fail"*) capped=no ;;
-	"Kickback:"* | "Rereview: "[0-9]*)
+	"Kickback: QA fail"*) capped=no ;;
+	"Kickback:"* | "Rereview: "[0-9]* | "Review: NO-GO"* | "Review: blockers"* | NO-GO | NO-GO[!A-Za-z0-9_-]*)
 		s=$(sha_after "$l" " at ")
 		s=${s:-none}
 		[[ $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
@@ -464,6 +484,7 @@ while IFS= read -r l; do
 			}
 		fi
 		;;
+	"Answer: re-plan"* | "Review:"* | "Rereview: pass"*) capped=no ;;
 	esac
 done <<<"$firsts" 3<<<"$classes"
 [ -z "$repeat" ] || rounds_left=0
@@ -550,5 +571,8 @@ fi
 	echo "mode=$mode"
 	[ -n "$qa" ] || { [[ $capped == yes && $mode == incremental ]] && echo "verify_only=yes" || echo "verify_only=no"; }
 	echo "mode_why=$why"
+	echo "maestro_version=${mver:-none}"
+	[ -z "$own" ] || [ -z "$mver" ] || [ "$own" = "$mver" ] ||
+		echo "maestro_version_warn=$main has Maestro $mver, but this script is $own; update the checkout or the install"
 	echo "wrote=$C: pr.json diff.patch stat.txt log.txt files.txt$([ -f "$C/delta.patch" ] && echo ' delta.patch') prep.txt"
 } | tee "$C/prep.txt"
