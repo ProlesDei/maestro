@@ -12,7 +12,7 @@ Refuse, with the reason and writing nothing, if the ticket on the ticket board s
 
 ## Phase A step 5
 
-On a ticket, if the latest review verdict (`Review:` or review's `Kickback:`) is at `H` and newer than the latest `Handoff:`, it stands unless the prompt approves `H` or the prompt or a later `Answer:` (step 1) drops findings. If it stands, clean up as Phase G step 5 says and reply with that verdict's first line; if a `Rereview: QA at <H>` came after it, first post it again on the PR and the ticket as Phase G step 2 says, since QA couldn't read it.
+On a ticket, if the latest review verdict (`Review:`, or review's `Kickback:` or `Rereview:`) is at `H` and newer than the latest `Handoff:`, it stands unless the prompt approves `H` or the prompt or a later `Answer:` (step 1) drops findings. If it stands, clean up as Phase G step 5 says and reply with that verdict's first line; if a `Rereview: QA at <H>` came after it, first post it again on the PR and the ticket as Phase G step 2 says, since QA couldn't read it.
 
 If the latest `Answer:` to review's `Escalation: review at <H>` gives the owner's yes and the prompt doesn't name `--approved <H>`, refuse as step 4 says and reply `Next: maestro-code-review <id> --approved <H>`.
 
@@ -32,4 +32,4 @@ On a ticket, read it again: if its claim is no longer yours, stop and report it 
 
 ## Phase G step 2
 
-On a ticket, add the same note to the ticket and make its move: a GO moves nothing, a Kickback sends the ticket back to `in_progress`, an Escalation blocks it, and both let it go. On a failed move, try it again.
+On a ticket, add the same note to the ticket and make its move: a GO or `Rereview: pass` moves nothing, a Kickback or a `Rereview:` with blockers sends the ticket back to `in_progress`, an Escalation blocks it, and both let it go. On a failed move, try it again.

@@ -59,7 +59,7 @@ if run bash "$post" 7 "$H" - <"$s/note" && [ "$(cat "$s/out")" = 4242 ] && cmp -
 	ok "post: GO accepted, id printed, note posted whole"
 else bad "post: GO accepted"; fi
 
-for first in "$pass" "Kickback: 2 blockers at $H" "Kickback: QA fail at $H (PR u)" "Escalation: review at $H: round cap" "Escalation: QA at $H" "Rereview: QA at $H: needs review"; do
+for first in "$pass" "Kickback: 2 blockers at $H" "Kickback: QA fail at $H (PR u)" "Escalation: review at $H: round cap" "Escalation: QA at $H" "Rereview: QA at $H: needs review" "Rereview: pass at $H (PR u), gated on $G" "Rereview: 2 blockers at $H"; do
 	pr "$H" && echo "$first" >"$s/note"
 	if run bash "$post" 7 "$H" "$s/note" && posted; then ok "post: accepts ${first%% at *}"; else bad "post: accepts ${first%% at *}"; fi
 done
@@ -101,7 +101,13 @@ refuse "a later review kickback" "$H" false main -- "$go" "$pass" "Kickback: 1 b
 refuse "a later QA fail" "$H" false main -- "$go" "$pass" "Kickback: QA fail at $H (PR u)"
 refuse "a later escalation" "$H" false main -- "$go" "$pass" "Escalation: QA at $H: merge"
 refuse "a fork" "$H" true main -- "$go" "$pass"
+rr="Rereview: pass at $H (PR u), gated on $G"
+refuse "a Rereview: pass at an old sha" "$H" false main -- "Kickback: 1 blockers at $H2" "Rereview: pass at $H2 (PR u), gated on $G" "$pass"
+refuse "a Rereview with blockers after a GO" "$H" false main -- "$go" "$pass" "Rereview: 1 blockers at $H"
+refuse "a Kickback after a Rereview: pass" "$H" false main -- "$rr" "$pass" "Kickback: 1 blockers at $H"
 refuse "another base" "$H" false dev -- "$go" "$pass"
+pr "$H" && say OWNER x "Kickback: 1 blockers at $H2" && say OWNER x "Escalation: review at $H2: round cap" && say OWNER x "$rr" && say NONE bot "$pass"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: a Rereview: pass at the head stands for review's GO"; else bad "gate: Rereview: pass at the head"; fi
 pr "$H" && say OWNER x "$go"
 if run bash "$gate" --spec 7; [ $? = 1 ] && ! merged; then ok "gate: refuses --spec without a tier 0 GO"; else bad "gate: --spec tier 1"; fi
 pr "$H" && say OWNER x "$go" && say NONE stranger "$pass"

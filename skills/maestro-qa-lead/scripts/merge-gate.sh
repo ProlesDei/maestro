@@ -8,12 +8,14 @@
 # requires all of:
 #   - the PR is open, comes from this repo (no fork) and targets the
 #     repo's default branch;
-#   - review's latest verdict (a Review: or a Kickback: that isn't a
-#     Kickback: QA fail) is `Review: GO at <head>`; with --spec, a spec PR,
-#     which skips QA, that GO is at tier 0;
+#   - review's latest verdict (a Review:, a Rereview: pass or Rereview:
+#     <n> blockers, or a Kickback: that isn't a Kickback: QA fail) is
+#     `Review: GO at <head>` or, after a round cap, `Rereview: pass at
+#     <head>`; with --spec, a spec PR, which skips QA, a GO at tier 0;
 #   - QA's latest verdict (a QA: pass or a Kickback: QA fail) is
 #     `QA: pass at <head>`, unless --spec;
-#   - no Kickback:, Escalation: or Rereview: at <head> came after either.
+#   - no Kickback:, Escalation: or Rereview: but a Rereview: pass at
+#     <head> came after either.
 # <head> is the PR's headRefOid now. Then it runs
 #   gh pr merge <pr> --merge --delete-branch --match-head-commit <head>
 # and --dry-run prints that command instead.
@@ -61,15 +63,16 @@ while IFS= read -r l; do
 	n=$((n + 1))
 	case $l in
 	"QA: pass"* | "Kickback: QA fail"*) qa=$l qa_n=$n ;;
-	"Review:"* | "Kickback:"*) rv=$l rv_n=$n ;;
+	"Review:"* | "Kickback:"* | "Rereview: pass"* | "Rereview: "[0-9]*) rv=$l rv_n=$n ;;
 	esac
 	case $l in
+	"Rereview: pass"*) ;;
 	"Kickback:"* | "Escalation:"* | "Rereview:"*)
 		[[ $(sha_after "$l" " at ") != "$head" ]] || stop=$l stop_n=$n
 		;;
 	esac
 done <<<"$firsts"
-[[ $(sha_after "$rv" "Review: GO at ") == "$head" ]] ||
+[[ $(sha_after "$rv" "Review: GO at ") == "$head" || $(sha_after "$rv" "Rereview: pass at ") == "$head" ]] ||
 	die 1 "no review GO at head $head; review's latest verdict: ${rv:-none}"
 if [[ -n $spec ]]; then
 	re='\), tier 0(,|$)'

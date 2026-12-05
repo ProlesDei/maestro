@@ -2,10 +2,11 @@
 # wait-review.sh <pr> <head-sha> [--timeout-min N]
 # QA started before review posted its verdict at <head-sha>. Poll the PR's
 # comments every 60 seconds, 90 minutes at most, and print one line.
-# Exit 0: review's GO at that head (Review: GO at <sha>, or Review: pass
-# <sha>); 1: review's NO-GO at that head (a Kickback: that isn't a
-# Kickback: QA fail, Review: NO-GO or Review: blockers, or Escalation:
-# review), so QA stops and posts nothing; 2: usage; 3: timed out; 4: the
+# Exit 0: review's GO at that head (Review: GO at <sha>, Rereview: pass
+# at <sha>, or Review: pass <sha>); 1: review's NO-GO at that head (a
+# Kickback: that isn't a Kickback: QA fail, Rereview: <n> blockers,
+# Review: NO-GO or Review: blockers, or Escalation: review), so QA stops
+# and posts nothing; 2: usage; 3: timed out; 4: the
 # PR's head moved off <head-sha>; 6: gh failed three polls in a row.
 # Like review-prep.sh, it trusts a comment only from the repo's owner,
 # members or collaborators or the gh user it runs as.
@@ -44,9 +45,9 @@ poll() {
 	state=wait line=
 	while IFS= read -r l; do
 		case $l in
-		"Review: GO at "* | "Review: pass "*) at "$l" && state=go line=$l ;;
+		"Review: GO at "* | "Review: pass "* | "Rereview: pass at "*) at "$l" && state=go line=$l ;;
 		"Kickback: QA fail"*) ;;
-		"Kickback:"* | "Review: NO-GO"* | "Review: blockers"* | "Escalation: review at "*) at "$l" && state=nogo line=$l ;;
+		"Kickback:"* | "Rereview: "[0-9]* | "Review: NO-GO"* | "Review: blockers"* | "Escalation: review at "*) at "$l" && state=nogo line=$l ;;
 		esac
 	done <<<"$firsts"
 	return 0

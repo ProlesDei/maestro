@@ -131,6 +131,54 @@ seen 3 3 "a round cap doesn't reset the count" "Kickback: 3 blockers at $sha" "E
 seen 2 1 "QA's Kickbacks and a Kickback at the head itself don't count" "Kickback: QA fail at $sha: broke" "Kickback: 1 blockers at $sha2" "Kickback: 4 blockers at $H"
 if grep -qx 'rounds_left=0' "$s/out" && grep -qx 'mode=incremental' "$s/out"; then ok "review-prep: the old keys still print"; else bad "review-prep: the old keys still print"; fi
 
+# keys <name> <want key=value>... -- <comment body>...: prep prints each.
+keys() {
+	local name=$1 want=() k miss=
+	shift
+	while [ "$1" != -- ]; do want+=("$1"); shift; done
+	shift
+	jq -n '[$ARGS.positional[] | {author_association: "OWNER", user: {login: "me"}, body: .}]' --args "$@" >"$s/fx/comments.json"
+	(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+	for k in "${want[@]}"; do grep -qxF "$k" "$s/out" || miss+=" $k"; done
+	if [ -z "$miss" ]; then ok "review-prep: $name"; else bad "review-prep: $name (missing$miss)"; fi
+	git -C "$s/w" worktree prune
+}
+# round_cap: 2, or the agent notes' `Round cap:` line.
+keys "the round cap is 2 by default" round_cap=2 rounds_left=2 kicked=none verify_only=no --
+echo '- `Round cap:` 3' >"$s/w/AGENTS.md"
+keys "the agent notes' Round cap: line sets the cap" round_cap=3 rounds_left=3 --
+k1="Kickback: 1 blockers at $sha"$'\n'"- F1 [blocker, auto-fix] src/a.ts:4 (criterion 2): empty name passes. Invariant: x. Sweep: y. Fix: z"
+k2="Kickback: 1 blockers at $sha2"$'\n'"- F3 [blocker, auto-fix] src/b.ts:9 (criterion 2): a space-only name passes. Invariant: x. Sweep: y. Fix: z"
+k3="Kickback: 1 blockers at $sha2"$'\n'"- F3 [blocker, auto-fix] src/b.ts:9 (save): drops the key. Invariant: x. Sweep: y. Fix: z"
+keys "two Kickbacks on one criterion with different finding ids leave no round" round_cap=3 rounds_left=0 "kicked=criterion 2" -- "$k1" "$k2"
+keys "two Kickbacks on different classes leave one round of three" rounds_left=1 "kicked=criterion 2; src/b.ts:save" -- "$k1" "$k3"
+keys "old-form blocker lines key on the finding id" rounds_left=0 kicked=F1 -- \
+	"Kickback: 1 blockers at $sha"$'\n'"- F1 [blocker, auto-fix] src/a.ts:4: x" "Kickback: 1 blockers at $sha2"$'\n'"- F1 [blocker] src/a.ts:5: x"
+keys "a round cap clears the repeat" rounds_left=1 kicked=none -- "$k1" "$k2" "Escalation: review at $sha2: round cap"
+keys "a Rereview with blockers counts as a Kickback" rounds_left=0 "kicked=criterion 2" -- "$k1" "$k2" "Escalation: review at $sha2: round cap" \
+	"Rereview: 1 blockers at $H"$'\n'"- F3 [blocker, auto-fix] src/b.ts:9 (criterion 2): x"
+echo 'Round cap: lots' >"$s/w/AGENTS.md"
+keys "a Round cap: that isn't 1 to 9 stops prep" --
+if grep -q "Round cap: lots isn't 1 to 9" "$s/err"; then ok "review-prep: a bad Round cap: names itself"; else bad "review-prep: a bad Round cap: names itself"; fi
+rm "$s/w/AGENTS.md"
+base=$(git -C "$s/w" rev-parse main)
+keys "after a round cap, a small delta is verify-only" verify_only=yes mode=incremental "K=$base" -- \
+	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap"
+keys "a re-plan after a round cap gets a full review" verify_only=no mode=incremental "K=$base" -- \
+	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap" "Answer: re-plan: new approach"
+keys "a round cap after a re-plan is verify-only again" verify_only=yes -- \
+	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap" "Answer: re-plan: x" "Escalation: review at $base: round cap"
+cap=("Kickback: 1 blockers at $base" "Escalation: review at $base: round cap")
+keys "a Rereview with blockers keeps verify-only" verify_only=yes -- "${cap[@]}" "Rereview: 1 blockers at $base"
+keys "a Rereview: pass ends the round cap" verify_only=no mode=incremental -- "${cap[@]}" "Rereview: pass at $base (PR u), gated on $base"
+keys "a GO after --drop ends the round cap" verify_only=no mode=incremental -- "${cap[@]}" "Review: GO at $base (PR u), tier 1, gated on $base"
+keys "a QA fail after the round cap gets a normal review" verify_only=no mode=incremental -- "${cap[@]}" "Rereview: pass at $base (PR u)" "Kickback: QA fail at $base: broke"
+keys "a QA fail during the round cap ends it" verify_only=no mode=incremental -- "${cap[@]}" "Kickback: QA fail at $base: broke"
+keys "a Rereview: pass is review's verdict, the base for the next delta" verify_only=no "K=$base" -- "Rereview: pass at $base (PR u), gated on $base"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" --qa 1 main) >"$s/out" 2>"$s/err"
+if grep -qx "review_go=$base" "$s/out"; then ok "review-prep: QA reads a Rereview: pass as review's GO"; else bad "review-prep: QA reads a Rereview: pass as review's GO"; fi
+git -C "$s/w" worktree prune
+
 # ticket_branch and phases: a maestro/ branch may name a ticket; any
 # other branch has none. Both print on a stop too.
 route() { # route <branch> <mode flag or ""> <want ticket_branch> <want phases>
