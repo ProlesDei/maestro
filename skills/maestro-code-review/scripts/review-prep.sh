@@ -427,9 +427,10 @@ fi
 # loop can't hide, but share one key: at most one round between them.
 # kicked: the blocker classes review's Kickbacks named since that
 # escalation; one class named at two shas leaves no round left.
-# verify_only: a round cap came before, no comment opening
-# `Answer: re-plan` came after it, and the delta is small, so review
-# checks only the blockers still standing; a re-plan gets a full review. final_round: the next
+# verify_only: review's latest round cap still holds, and the delta is
+# small, so review checks only the blockers still standing. A Review:, a
+# Rereview: pass, a Kickback: QA fail or a comment opening
+# `Answer: re-plan` after it ends the cap: the next review is a normal one. final_round: the next
 # review is the last before an escalation, rounds_left=0 or the one more
 # round after a round cap; QA may test alongside it.
 # rounds: this review's round, 1-based: one more than the shas review
@@ -444,8 +445,7 @@ while IFS= read -r l; do
 	IFS= read -r cl <&3 || cl=
 	case $l in
 	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes capped=yes kicked='' repeat='' ksha=() ;;
-	"Answer: re-plan"*) capped=no ;;
-	"Kickback: QA fail"*) ;;
+	"Answer: re-plan"* | "Review:"* | "Rereview: pass"* | "Kickback: QA fail"*) capped=no ;;
 	"Kickback:"* | "Rereview: "[0-9]*)
 		s=$(sha_after "$l" " at ")
 		s=${s:-none}
