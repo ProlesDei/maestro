@@ -164,6 +164,10 @@ rm "$s/w/AGENTS.md"
 base=$(git -C "$s/w" rev-parse main)
 keys "after a round cap, a small delta is verify-only" verify_only=yes mode=incremental "K=$base" -- \
 	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap"
+keys "a re-plan after a round cap gets a full review" verify_only=no mode=incremental "K=$base" -- \
+	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap" "Answer: re-plan: new approach"
+keys "a round cap after a re-plan is verify-only again" verify_only=yes -- \
+	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap" "Answer: re-plan: x" "Escalation: review at $base: round cap"
 keys "a Rereview: pass is review's verdict, the base for the next delta" verify_only=no "K=$base" -- "Rereview: pass at $base (PR u), gated on $base"
 (cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" --qa 1 main) >"$s/out" 2>"$s/err"
 if grep -qx "review_go=$base" "$s/out"; then ok "review-prep: QA reads a Rereview: pass as review's GO"; else bad "review-prep: QA reads a Rereview: pass as review's GO"; fi

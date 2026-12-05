@@ -26,7 +26,7 @@ Drive one PR with no ticket through review and QA on one head. You never merge: 
 3. **Kickback**: fix or answer each blocker as Phase D step 4 of **maestro-software-engineer** says, rerun Phase B, and go back to step 1. Review caps the loop: `round_cap` Kickbacks, or two on one criterion or function, then a round-cap `Escalation:` from [review-prep.sh](../maestro-code-review/scripts/review-prep.sh); after it, review checks only the blockers still standing and posts `Rereview:`.
 4. **GO at `H`**: start `maestro-qa-lead <PR>` in another fresh session, at `H`, when the [build rules](../maestro-working-principles/references/build.md#pull-requests) allow: after the GO, or alongside review on the final round or at tier 0 or 1.
 5. **QA fail**: fix it as step 3 says and go back to step 1; a new head needs review first.
-6. **Escalation**, review's or QA's: stop. A rerun with `--approved` or `--drop` from the ruling starts at step 1.
+6. **Escalation**, review's or QA's: stop. A rerun with `--approved` or `--drop` from the ruling starts at step 1; a ruling to re-plan goes on the PR first as a comment opening `Answer: re-plan: <why>`, so the next review is full.
 7. Stop once review's GO (or `Rereview: pass`) and QA's pass both name `H`.
 
 Take rounds used and `rounds_left` from the PR's latest review line in `maestro/stats.jsonl` under the git common directory, which review writes with [stat.sh](../maestro-working-principles/scripts/stat.sh).
