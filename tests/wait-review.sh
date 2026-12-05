@@ -62,6 +62,11 @@ check "Review: pass with a short sha" 0 "GO at $H" 7 "$H"
 reset "x:MEMBER:Kickback: 2 blockers at $O" "x:MEMBER:Review: GO at $H (PR u), tier 1, gated on $O"
 check "GO after an old kickback" 0 "GO at $H" 7 "$H"
 
+reset "x:MEMBER:Escalation: review at $O: round cap" "x:MEMBER:Rereview: pass at $H (PR u), gated on $O"
+check "Rereview: pass at the head" 0 "GO at $H" 7 "$H"
+reset "x:MEMBER:Rereview: QA at $H: needs review" "x:MEMBER:Rereview: 1 blockers at $H"
+check "NO-GO Rereview with blockers" 1 "NO-GO at $H: Rereview: 1 blockers" 7 "$H"
+
 reset "x:MEMBER:Kickback: 2 blockers at $H"
 check "NO-GO kickback" 1 "NO-GO at $H: Kickback: 2 blockers" 7 "$H"
 reset "x:OWNER:Escalation: review at $H: round cap"

@@ -7,7 +7,8 @@
 #   Review: GO at <sha>            Kickback: <n> blockers at <sha>
 #   Escalation: review at <sha>    QA: pass at <sha>
 #   Kickback: QA fail at <sha>     Escalation: QA at <sha>
-#   Rereview: QA at <sha>
+#   Rereview: QA at <sha>          Rereview: pass at <sha>
+#   Rereview: <n> blockers at <sha>
 # The PR's head must be <head-sha>. --head-moved posts anyway after a
 # later push, for a note the skill says to post at the sha it checked.
 # Exit 0: posted, the comment id on stdout; 1: refused and nothing
@@ -27,7 +28,7 @@ trap 'rm -f "$tmp"' EXIT
 if [[ $src == - ]]; then cat >"$tmp"; else [[ -f $src ]] || die 2 "no file $src"; cat -- "$src" >"$tmp"; fi
 first=$(head -n 1 "$tmp")
 first=${first%$'\r'}
-re='^(Review: GO|Kickback: [0-9]+ blockers|Kickback: QA fail|Escalation: review|Escalation: QA|QA: pass|Rereview: QA) at ([0-9a-f]{40})([^[:alnum:]]|$)'
+re='^(Review: GO|Kickback: [0-9]+ blockers|Kickback: QA fail|Escalation: review|Escalation: QA|QA: pass|Rereview: QA|Rereview: pass|Rereview: [0-9]+ blockers) at ([0-9a-f]{40})([^[:alnum:]]|$)'
 [[ $first =~ $re ]] || die 1 "first line isn't a bare verdict naming a full sha: ${first:0:80}"
 [[ ${BASH_REMATCH[2]} == "$head" ]] || die 1 "first line names ${BASH_REMATCH[2]}, not $head"
 now=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) || die 6 "gh couldn't read PR $pr"

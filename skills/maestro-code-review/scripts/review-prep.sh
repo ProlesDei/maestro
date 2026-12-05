@@ -363,11 +363,19 @@ lines=$n_lines nfiles=$n_files binary=$n_binary tier2=$n_tier2
 # public PR, or by the gh user this runs as, whom every Maestro session
 # posts as: a member who keeps that private shows as a CONTRIBUTOR. QA
 # reads no diff, so its kickback is never a base.
-verdict='startswith("Review:") or (startswith("Kickback:") and (startswith("Kickback: QA fail") | not))'
+verdict='startswith("Review:") or test("^Rereview: (pass|[0-9]+ blockers) at ") or (startswith("Kickback:") and (startswith("Kickback: QA fail") | not))'
 me=$(gh api user --jq .login 2>/dev/null) && [ -n "$me" ] || die 1 "gh couldn't read its own login"
-firsts=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments" | jq -r --arg me "$me" \
-	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")') ||
+comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 1 "gh couldn't read PR $pr's comments"
+trusted='.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body'
+firsts=$(jq -r --arg me "$me" "$trusted"' | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")' <<<"$comments") ||
 	die 1 "gh couldn't read PR $pr's comments"
+# classes: one line per line of firsts, "|" then each blocker line's
+# class, ";" apart: "criterion <n>" or <file>:<function> from
+# "- F<n> [blocker...] <file:line> (<criterion n | function>)", else, on
+# the older form, the finding id.
+classes=$(jq -r --arg me "$me" "$trusted"' | [split("\n")[] | capture("^\\s*- (?<id>F[0-9]+) \\[blocker[^\\]]*\\](?: (?<f>[^\\s:]+):[0-9][-0-9,]*(?: \\((?<k>[^)]+)\\))?)?")
+	| if .k == null then .id elif (.k | test("^criterion [0-9]+$")) then .k else "\(.f):\(.k)" end] | "|" + join(";")' <<<"$comments") ||
+	die 1 "jq couldn't read PR $pr's blocker lines"
 # sha_after <line> <text>: the full sha right after the first <text> in
 # the line, or nothing.
 sha_after() {
@@ -382,6 +390,7 @@ if [ -n "$qa" ]; then
 	rlast=$(jq -Rr "select($verdict)" <<<"$firsts" | tail -n 1)
 	review_go=
 	[[ $rlast != "Review: GO at "* ]] || review_go=$(sha_after "$rlast" "Review: GO at ")
+	[[ $rlast != "Rereview: pass at "* ]] || review_go=$(sha_after "$rlast" "Rereview: pass at ")
 	review_tier='' re='\), tier ([0-2])(,|$)'
 	[[ -z $review_go || ! $rlast =~ $re ]] || review_tier=${BASH_REMATCH[1]}
 	# QA's own latest verdict. Only a fail that tested is a base for a
@@ -403,11 +412,23 @@ else
 	# The word after the first " at " only, and only a full sha.
 	case $last in *" at "*) K=$(awk '{print $1}' <<<"${last#* at }"); [[ $K =~ ^[0-9a-f]{40}$ ]] || K= ;; *) K= ;; esac
 fi
+# round_cap: review Kickbacks before a NO-GO must escalate, the one
+# number every skill reads: 2, or the agent notes' line `Round cap: <n>`,
+# 1 to 9.
+round_cap=2 re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
+if [[ $rules =~ $re ]]; then
+	round_cap=${BASH_REMATCH[2]}
+	[[ $round_cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $round_cap isn't 1 to 9"
+fi
 # rounds_left: review Kickbacks left before a NO-GO must escalate.
-# Two, less one per sha review kicked back at; after its latest
-# round-cap escalation, one, less those since. Kickbacks that name no
-# sha still count, so a loop can't hide, but share one key: at most one
-# round between them. final_round: the next
+# round_cap, less one per sha review kicked back at; after its latest
+# round-cap escalation, one, less those since. A Rereview: <n> blockers
+# counts as a Kickback. Kickbacks that name no sha still count, so a
+# loop can't hide, but share one key: at most one round between them.
+# kicked: the blocker classes review's Kickbacks named since that
+# escalation; one class named at two shas leaves no round left.
+# verify_only: a round cap came before and the delta is small, so review
+# checks only the blockers still standing. final_round: the next
 # review is the last before an escalation, rounds_left=0 or the one more
 # round after a round cap; QA may test alongside it.
 # rounds: this review's round, 1-based: one more than the shas review
@@ -415,15 +436,24 @@ fi
 # many when one of them is H. blockers_seen: the <n> of the first
 # "Kickback: <n> blockers" at each of those shas but H. Both only count;
 # no verdict reads them.
-rounds_left=2 seen=" " final_round=no all=" " rounds=1 blockers_seen=0 kre='^Kickback: ([0-9]+) blocker'
+rounds_left=$round_cap seen=" " final_round=no all=" " rounds=1 blockers_seen=0 kre='^Kickback: ([0-9]+) blocker'
+capped=no kicked='' repeat=''
+declare -A ksha=()
 while IFS= read -r l; do
+	IFS= read -r cl <&3 || cl=
 	case $l in
-	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes ;;
+	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes capped=yes kicked='' repeat='' ksha=() ;;
 	"Kickback: QA fail"*) ;;
-	"Kickback:"*)
+	"Kickback:"* | "Rereview: "[0-9]*)
 		s=$(sha_after "$l" " at ")
 		s=${s:-none}
 		[[ $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
+		IFS=';' read -ra cs <<<"${cl#|}"
+		for c in "${cs[@]}"; do
+			[ -n "${ksha[$c]-}" ] || kicked+="${kicked:+; }$c"
+			[[ -z ${ksha[$c]-} || ${ksha[$c]} == *" $s "* || "; $repeat; " == *"; $c; "* ]] || repeat+="${repeat:+; }$c"
+			[[ ${ksha[$c]-} == *" $s "* ]] || ksha[$c]="${ksha[$c]:- } $s "
+		done
 		if [[ $all != *" $s "* ]]; then
 			all+="$s "
 			[ "$s" = "$H" ] || {
@@ -433,7 +463,8 @@ while IFS= read -r l; do
 		fi
 		;;
 	esac
-done <<<"$firsts"
+done <<<"$firsts" 3<<<"$classes"
+[ -z "$repeat" ] || rounds_left=0
 [ "$rounds_left" -ge 0 ] || rounds_left=0
 [ "$rounds_left" != 0 ] || final_round=yes
 
@@ -500,7 +531,9 @@ fi
 		echo "qa_last_at=${qa_at:-none}"
 		echo "qa_last_main=${qa_main:-none}"
 	fi
+	echo "round_cap=$round_cap"
 	echo "rounds_left=$rounds_left"
+	echo "kicked=${kicked:-none}"
 	echo "rounds=$rounds"
 	echo "blockers_seen=$blockers_seen"
 	[ -z "$qa" ] || echo "final_round=$final_round"
@@ -513,6 +546,7 @@ fi
 		echo "main_since_classes=$msince"
 	fi
 	echo "mode=$mode"
+	[ -n "$qa" ] || { [[ $capped == yes && $mode == incremental ]] && echo "verify_only=yes" || echo "verify_only=no"; }
 	echo "mode_why=$why"
 	echo "wrote=$C: pr.json diff.patch stat.txt log.txt files.txt$([ -f "$C/delta.patch" ] && echo ' delta.patch') prep.txt"
 } | tee "$C/prep.txt"
