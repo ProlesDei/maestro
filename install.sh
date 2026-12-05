@@ -5,6 +5,8 @@ repo_url=${MAESTRO_REPO:-https://github.com/ProlesDei/maestro.git}
 ref=main
 ref_given=false
 mode=install
+home=
+home_given=false
 harnesses=".claude/skills .agents/skills"
 manifest=.maestro/manifest
 tab=$(printf '\t')
@@ -16,7 +18,8 @@ while [ $# -gt 0 ]; do
   case $1 in
     --ref) [ $# -ge 2 ] || die "--ref needs a tag, branch or full commit sha"; ref=$2; ref_given=true; shift 2 ;;
     --uninstall) mode=uninstall; shift ;;
-    -h|--help) echo "usage: install.sh [--ref <tag|branch|full sha>] [--uninstall]"; exit 0 ;;
+    --home) home_given=true; if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then home=$2; shift; fi; shift ;;
+    -h|--help) echo "usage: install.sh [--ref <tag|branch|full sha>] [--home [dir]] [--uninstall]"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -27,6 +30,16 @@ if [ -d "$here/skills" ] && [ "$(git -C "$here" rev-parse --show-toplevel 2>/dev
   is_source=true
 fi
 
+if [ "$home_given" = false ] && [ "$(head -n 1 "$here/manifest" 2>/dev/null)" = "home 1" ]; then
+  home_given=true home=$here
+fi
+if [ "$home_given" = true ]; then
+  home=${home:-$HOME/.maestro}
+  case $home in /*) ;; *) home=$PWD/$home ;; esac
+  if [ -d "$home" ]; then home=$(cd "$home" && pwd -P)
+  elif [ -d "$(dirname "$home")" ]; then home=$(cd "$(dirname "$home")" && pwd -P)/$(basename "$home"); fi
+fi
+
 if [ "$mode" = install ] && { [ "$is_source" = false ] || [ "$ref_given" = true ]; }; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -34,8 +47,98 @@ if [ "$mode" = install ] && { [ "$is_source" = false ] || [ "$ref_given" = true 
   git -C "$tmp" fetch -q --depth 1 "$repo_url" "$ref" || die "couldn't fetch $ref from $repo_url"
   git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
   [ -f "$tmp/install.sh" ] && [ -d "$tmp/skills" ] || die "$ref has no install.sh and skills/; pick a newer one"
-  bash "$tmp/install.sh"
+  if [ "$home_given" = true ]; then
+    grep -q -- '--home' "$tmp/install.sh" || die "$ref has no --home install; pick a newer one"
+    bash "$tmp/install.sh" --home "$home"
+  else
+    bash "$tmp/install.sh"
+  fi
   exit
+fi
+
+if [ "$home_given" = true ]; then
+  # A user-level install: skills in $home, linked from ~/.claude/skills and
+  # ~/.agents/skills, outside any repo, so nothing to stage or commit.
+  hm=$home/manifest
+  phys() { if [ -d "$1" ]; then (cd "$1" && pwd -P); else echo "$1"; fi; }
+  links='' seen=''
+  for h in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+    p=$(phys "$h")
+    case " $seen " in *" $p "*) continue ;; esac
+    seen="$seen $p" links="$links $h"
+  done
+  if [ -f "$hm" ]; then
+    [ "$(head -n 1 "$hm")" = "home 1" ] || die "$hm isn't one a Maestro home install wrote; pick another folder"
+    changed=$(cd "$home" && {
+      awk -F'\t' '$1=="f"{print $2 "\t" $3}' manifest | while IFS="$tab" read -r sum p; do
+        if [ ! -f "$p" ] || [ -L "$p" ] || [ "$(git hash-object --stdin < "$p")" != "$sum" ]; then echo "$home/$p"; fi
+      done
+      awk -F'\t' '$1=="d"{print $2}' manifest | while IFS= read -r d; do
+        if [ -d "$d" ]; then find "$d" ! -type d; fi
+      done | while IFS= read -r p; do grep -qxF "f$tab$(git hash-object --stdin < "$p" 2>/dev/null)$tab$p" manifest || echo "$home/$p"; done
+      awk -F'\t' '$1=="l"{print $2 "\t" $3}' manifest | while IFS="$tab" read -r target p; do
+        if { [ -e "$p" ] || [ -L "$p" ]; } && [ "$(readlink "$p")" != "$target" ]; then echo "$p"; fi
+      done
+    } | LC_ALL=C sort -u | head -20) || true
+    [ -z "$changed" ] || die "these paths differ from what Maestro placed; move your changes aside, then run this again:"$'\n'"$(echo "$changed" | sed 's/^/  /')"
+  elif [ "$mode" = uninstall ]; then
+    die "no Maestro home install in $home"
+  elif [ -e "$home" ] && { [ ! -d "$home" ] || [ -n "$(ls -A "$home")" ]; }; then
+    die "$home exists and Maestro didn't place it; pick a new or empty folder"
+  fi
+  ours() { [ -f "$hm" ] && P=$1 awk -F'\t' '$1=="l" && $3==ENVIRON["P"] {f=1} END {exit !f}' "$hm"; }
+  names=
+  if [ "$mode" = install ]; then
+    for d in "$here"/skills/maestro-*/; do
+      if [ -f "$d/SKILL.md" ]; then names="$names $(basename "$d")"; fi
+    done
+    [ -n "$names" ] || die "no maestro-* skills found in $here/skills"
+    clash=$(for n in $names; do for h in $links; do
+      if { [ -e "$h/$n" ] || [ -L "$h/$n" ]; } && ! ours "$h/$n"; then echo "  $h/$n"; fi
+    done; done)
+    [ -z "$clash" ] || die "these paths exist and Maestro didn't place them; rename or remove them first:"$'\n'"$clash"
+    for h in $links; do
+      if [ -e "$h" ] && [ ! -d "$h" ]; then die "$h exists and isn't a folder"; fi
+    done
+    mkdir -p "$home"
+    stage=$(mktemp -d "$home/.stage.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    mkdir "$stage/skills"
+    echo "home 1" > "$stage/manifest"
+    for n in $names; do
+      cp -R "$here/skills/$n" "$stage/skills/$n"
+      printf 'd\tskills/%s\n' "$n" >> "$stage/manifest"
+    done
+    cp "$here/install.sh" "$stage/install.sh" && chmod +x "$stage/install.sh"
+    version=$(git -C "$here" rev-parse HEAD)
+    echo "$version" > "$stage/VERSION"
+    (cd "$stage" && find skills install.sh VERSION -type f | LC_ALL=C sort | while IFS= read -r p; do
+      printf 'f\t%s\t%s\n' "$(git hash-object --stdin < "$p")" "$p"
+    done) >> "$stage/manifest"
+    for n in $names; do for h in $links; do
+      printf 'l\t%s\t%s\n' "$home/skills/$n" "$h/$n" >> "$stage/manifest"
+    done; done
+  fi
+  trap '' INT TERM HUP
+  if [ -f "$hm" ]; then
+    awk -F'\t' '$1=="l"{print $3}' "$hm" | while IFS= read -r p; do if [ -L "$p" ]; then rm -f -- "$p"; fi; done
+    awk -F'\t' '$1=="d"{print $2}' "$hm" | while IFS= read -r d; do rm -rf -- "${home:?}/$d"; done
+    rm -f -- "$home/install.sh" "$home/VERSION" "$hm"
+  fi
+  if [ "$mode" = uninstall ]; then
+    rmdir "$home/skills" 2>/dev/null || true
+    rmdir "$home" 2>/dev/null || true
+    echo "maestro: removed the home install in $home"
+    exit 0
+  fi
+  mkdir -p "$home/skills"
+  for n in $names; do mv -- "$stage/skills/$n" "$home/skills/$n"; done
+  mv -- "$stage/install.sh" "$stage/VERSION" "$home/"
+  for n in $names; do for h in $links; do mkdir -p "$h" && ln -s "$home/skills/$n" "$h/$n"; done; done
+  mv -- "$stage/manifest" "$hm"
+  set -- $names
+  echo "maestro: installed $# skills at $version in $home, linked from$links; nothing to commit"
+  exit 0
 fi
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this from inside your project's git repo"

@@ -19,7 +19,8 @@
 # and PR states give the same output.
 #
 # Exit 0: ran; 2: bad usage; 3: no doc or no plan table in it (prints
-# no-plan <path>); 6: gh or the JSON file could not be read.
+# no-plan <path>); 6: gh or the JSON file could not be read; 7: with no
+# --prs-json, origin isn't on GitHub or gh is missing (on-github.sh).
 set -eu
 
 usage() {
@@ -177,6 +178,7 @@ if [ -n "$prs" ]; then
 		exit 6
 	}
 else
+	bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" plan-ready || exit
 	GH_PROMPT_DISABLED=1 gh pr list --state all --limit 1000 --json number,state,title,headRefName --jq "$filter" > "$tmp/prs" 2> "$tmp/gh-err" || {
 		echo "plan-ready: gh could not list pull requests: $(head -n 1 "$tmp/gh-err")" >&2
 		exit 6

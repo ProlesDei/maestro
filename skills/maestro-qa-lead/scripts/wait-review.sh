@@ -7,7 +7,8 @@
 # Kickback: that isn't a Kickback: QA fail, Rereview: <n> blockers,
 # Review: NO-GO or Review: blockers, or Escalation: review), so QA stops
 # and posts nothing; 2: usage; 3: timed out; 4: the
-# PR's head moved off <head-sha>; 6: gh failed three polls in a row.
+# PR's head moved off <head-sha>; 6: gh failed three polls in a row;
+# 7: origin isn't on GitHub or gh is missing (on-github.sh).
 # Like review-prep.sh, it trusts a comment only from the repo's owner,
 # members or collaborators or the gh user it runs as.
 set -euo pipefail
@@ -22,6 +23,7 @@ fi
 [[ $pr =~ ^[0-9]+$ && $head =~ ^[0-9a-f]{40}$ && $timeout =~ ^[0-9]+$ ]] || die 2 "bad argument; $usage"
 interval=${WAIT_REVIEW_INTERVAL:-60}
 [[ $interval =~ ^[0-9]+$ ]] || die 2 'WAIT_REVIEW_INTERVAL must be whole seconds'
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" wait-review || exit
 
 # at <line>: whether the line's first sha, of 7 to 40 hex digits, is the
 # start of head.

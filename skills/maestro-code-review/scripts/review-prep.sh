@@ -35,7 +35,8 @@
 #
 # Run it inside the repo, any worktree. Needs git 2.38+, gh and jq. Earlier
 # verdicts come from the PR's comments. Exit 2: bad target; 3: branch
-# lookup found no PR; 1: any other failure.
+# lookup found no PR; 7: origin isn't on GitHub or gh is missing
+# (on-github.sh); 1: any other failure.
 set -euo pipefail
 
 die() { echo "review-prep: $2" >&2; exit "$1"; }
@@ -52,6 +53,7 @@ main=${2-} given=${2-}
 # 4.4: "${a[@]}" of an empty array under set -u.
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || die 1 "needs bash 4.4 or later (macOS: brew install bash)"
 [[ $(git version) =~ ([0-9]+)\.([0-9]+) ]] && ((BASH_REMATCH[1] * 100 + BASH_REMATCH[2] >= 238)) || die 1 "needs git 2.38 or later"
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" review-prep || exit
 # Paths as written, not quoted. Attributes from an empty tree and no
 # global attributes file, so a -diff in the PR's or the checkout's
 # .gitattributes, or the user's, hides no code from the counts or the
@@ -119,7 +121,8 @@ named() {
 # prose is text. Instruction files match in any case:
 # a case-insensitive disk loads claude.md as CLAUDE.md.
 class() {
-	local p=$1 l=${1,,}
+	local p=$1 l
+	l=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
 	case /$l in
 	*/agents.md | */agent.md | */agents.override.md | */claude.md | */claude.local.md | \
 		*/gemini.md | */conventions.md | */.cursorrules | */.windsurfrules | */.clinerules | \
@@ -460,11 +463,18 @@ fi
 # no verdict reads them.
 rounds_left=$round_cap seen=" " final_round=no all=" " rounds=1 blockers_seen=0 kre='^[^0-9]*([0-9]+) blockers?([^[:alnum:]]|$)'
 capped=no kicked='' repeat=''
-declare -A ksha=()
+# ksha: one "<class><tab><shas>" line per kicked class, the last line for
+# a class wins; a list, since bash 3.2 has no associative arrays.
+ksha=''
+kget() {
+	local k v out=''
+	while IFS=$'\t' read -r k v; do [ "$k" != "$1" ] || out=$v; done <<<"$ksha"
+	printf '%s' "$out"
+}
 while IFS= read -r l; do
 	IFS= read -r cl <&3 || cl=
 	case $l in
-	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes capped=yes kicked='' repeat='' ksha=() ;;
+	"Escalation: review at "*": round cap"*) rounds_left=1 seen=" " final_round=yes capped=yes kicked='' repeat='' ksha='' ;;
 	"Kickback: QA fail"*) capped=no ;;
 	"Kickback:"* | "Rereview: "[0-9]* | "Review: NO-GO"* | "Review: blockers"* | NO-GO | NO-GO[!A-Za-z0-9_-]*)
 		s=$(sha_after "$l" " at ")
@@ -472,9 +482,10 @@ while IFS= read -r l; do
 		[[ $seen == *" $s "* ]] || { seen+="$s " rounds_left=$((rounds_left - 1)); }
 		IFS=';' read -ra cs <<<"${cl#|}"
 		for c in "${cs[@]}"; do
-			[ -n "${ksha[$c]-}" ] || kicked+="${kicked:+; }$c"
-			[[ -z ${ksha[$c]-} || ${ksha[$c]} == *" $s "* || "; $repeat; " == *"; $c; "* ]] || repeat+="${repeat:+; }$c"
-			[[ ${ksha[$c]-} == *" $s "* ]] || ksha[$c]="${ksha[$c]:- } $s "
+			v=$(kget "$c")
+			[ -n "$v" ] || kicked+="${kicked:+; }$c"
+			[[ -z $v || $v == *" $s "* || "; $repeat; " == *"; $c; "* ]] || repeat+="${repeat:+; }$c"
+			[[ $v == *" $s "* ]] || ksha+=$'\n'"$c"$'\t'"${v:- } $s "
 		done
 		if [[ $all != *" $s "* ]]; then
 			all+="$s "

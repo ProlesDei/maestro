@@ -1,6 +1,6 @@
 # Install Maestro
 
-Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your default branch. Sessions run with full permissions, and QA merges to your default branch with your `gh` account.
+Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your default branch, or, if your repo can't take them, [install for yourself only](#install-for-yourself-only). Sessions run with full permissions, and QA merges to your default branch with your `gh` account.
 
 ```mermaid
 flowchart LR
@@ -35,6 +35,8 @@ your-repo/
 | Node 18+ and `playwright-cli` with Playwright's Chromium | checking anything a user sees |
 | A ticket board the agents can reach | planning, claiming and tracking work |
 | Linux, macOS or WSL (Windows needs WSL for the symlinks), and git's `core.symlinks` not set to false | the install, and the links in every worktree |
+
+**Not on GitHub?** On GitLab or another forge, or without `gh`, each script that needs GitHub exits 7 with one line, `<script>: not on GitHub: <why>; do this step by hand`. The agents then do that step with your forge's own tool and post the same verdict lines.
 
 **The board** can be GitHub Issues, Beads, Linear or any tracker the agents can read and write. It needs these statuses: `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`. It also needs ordered notes on each ticket, a claim only one agent can hold at a time, and these fields: deps, areas, priority, goal and a parked reason for `backlog`, plus type (`ship` or `scout`), tier and route (`review` or `qa`), which the planner sets. GitHub Issues and Linear have no claim only one agent can hold, and every session posts as one account, so your agent notes must name one: a dispatcher that hands each ticket to one session, say, or a claim tool. A board kept in the repo's tracked files can't hold a claim across worktrees. [maestro-create-ticket](skills/maestro-create-ticket/SKILL.md) sets the ticket's shape; [maestro-working-principles](skills/maestro-working-principles/SKILL.md) sets claims and notes.
 
@@ -75,7 +77,17 @@ The script places only `maestro-*` skills, their links and its own files in `.ma
 
 If it fails or you stop it (Ctrl-C) partway, it puts every file back as it was.
 
-Then add your agent notes (next section) and commit both to your default branch together. First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
+Then add your agent notes ([Tell the agents about your project](#tell-the-agents-about-your-project)) and commit both to your default branch together. First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
+
+## Install for yourself only
+
+If your repo can't hold Maestro's files, install it in a folder of your own. It writes nothing in any repo, so there is nothing to commit:
+
+```bash
+(src=$(mktemp -d) && trap 'rm -rf "$src"' EXIT && git clone -q --depth 1 https://github.com/ProlesDei/maestro.git "$src" && bash "$src/install.sh" --home)
+```
+
+It places the skills in `~/.maestro/` (or the folder you name after `--home`), with `install.sh`, `VERSION` and a `manifest`, and links each skill from `~/.claude/skills/` and `~/.agents/skills/`. Each person who runs the agents installs it. Run `bash ~/.maestro/install.sh` to update and `bash ~/.maestro/install.sh --uninstall` to remove it. Like the repo install, it refuses to replace a path it didn't place or a file you edited since.
 
 ## Tell the agents about your project
 

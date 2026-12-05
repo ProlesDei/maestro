@@ -89,4 +89,29 @@ rm -f "$s/t/.git/index.lock"
 { echo "format 9"; tail -n +2 "$s/t/.maestro/manifest"; } > "$s/m" && mv "$s/m" "$s/t/.maestro/manifest"
 refuses "newer manifest format" upd
 
+# --home: a user-level install, outside any repo; the repo stays as it was.
+hd=$s/.maestro
+hinst() { (cd "$s/t" && bash "$s/src/install.sh" --home "$@") > "$s/out" 2>&1; }
+hupd() { (cd "$s/t" && bash "$hd/install.sh" "$@") > "$s/out" 2>&1; }
+hlook() { look; (cd "$s" && find .maestro .claude .agents h2 2>/dev/null | LC_ALL=C sort; cat .maestro/manifest 2>/dev/null); }
+linked() { [ "$(readlink "$s/$1/skills/maestro-planner")" = "$hd/skills/maestro-planner" ] && [ -f "$s/$1/skills/maestro-planner/SKILL.md" ]; }
+fresh && before=$(look)
+if hinst && [ "$(cat "$hd/VERSION")" = "$new" ] && linked .claude && linked .agents && [ -x "$hd/install.sh" ] &&
+  [ "$before" = "$(look)" ] && [ -z "$(tracked)" ]; then
+  ok "home: fresh install, repo untouched"
+else bad "home: fresh install, repo untouched"; fi
+want=$(hlook)
+if hupd && [ "$want" = "$(hlook)" ] && linked .claude && linked .agents; then
+  ok "home: rerun of the installed copy updates, repo untouched"
+else bad "home: rerun of the installed copy updates, repo untouched"; fi
+echo extra >> "$hd/skills/maestro-planner/SKILL.md"
+want=$(hlook); hupd; rc=$?
+if [ "$rc" = 1 ] && [ "$want" = "$(hlook)" ]; then ok "home: refuses an edited file"; else bad "home: refuses an edited file (exit $rc or files changed)"; fi
+cp "$s/src/skills/maestro-planner/SKILL.md" "$hd/skills/maestro-planner/SKILL.md"
+want=$(hlook); hinst "$s/h2"; rc=$?
+if [ "$rc" = 1 ] && [ "$want" = "$(hlook)" ]; then ok "home: refuses links another install placed"; else bad "home: refuses links another install placed (exit $rc or files changed)"; fi
+if hupd --uninstall && [ ! -e "$hd" ] && [ -z "$(find "$s/.claude/skills" "$s/.agents/skills" -mindepth 1)" ] && [ "$before" = "$(look)" ]; then
+  ok "home: uninstall leaves nothing, repo untouched"
+else bad "home: uninstall leaves nothing, repo untouched"; fi
+
 exit "$fail"

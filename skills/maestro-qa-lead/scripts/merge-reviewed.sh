@@ -5,13 +5,15 @@
 # pass and its new commits touch a file the PR changes; 4: merged onto
 # an untested base (main moved, touching none of the PR's files), M on
 # stdout; 5: not merged (queued, auto-merge or refused), with gh's reason
-# and the auto-merge state; 6: gh or git couldn't read the state, so reread the PR. Each but
+# and the auto-merge state; 6: gh or git couldn't read the state, so reread the PR;
+# 7: origin isn't on GitHub or gh is missing (on-github.sh). Each but
 # 0 and 2 gives its reason in one stderr line.
 set -euo pipefail
 die() { echo "merge-reviewed: $2" >&2; exit "$1"; }
 [[ $# == 4 ]] || die 2 'usage: merge-reviewed.sh pr head base tested_base'
 pr=$1 head=$2 base=$3 tested_base=$4
 [[ $pr =~ ^[0-9]+$ && $head =~ ^[a-f0-9]{40}$ && $tested_base =~ ^[a-f0-9]{40}$ && -n $base ]] || die 2 'bad argument'
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" merge-reviewed || exit
 # changed <state>: what differs from what QA tested, comma apart.
 changed() {
 	jq -r --arg head "$head" --arg base "$base" --arg state "$1" '[

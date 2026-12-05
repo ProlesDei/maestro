@@ -325,5 +325,61 @@ sgr bash "$sg" --
 if [ $? = 2 ]; then ok "sandbox-guard: usage needs a command after --"; else bad "sandbox-guard: usage needs a command after --"; fi
 rmdir "$tmpd"
 
+# Off GitHub: each script that needs gh exits 7 up front with one line,
+# calling gh for nothing but a login check.
+og=$repo/skills/maestro-working-principles/scripts/on-github.sh
+mkdir -p "$s/glbin" "$s/nogh" "$s/run"
+printf '#!/usr/bin/env bash\necho "$*" >>"$GH_CALLS"\nexit 1\n' >"$s/glbin/gh"
+chmod +x "$s/glbin/gh"
+git init -q "$s/gl" && git -C "$s/gl" commit -q --allow-empty -m init
+git -C "$s/gl" remote add origin https://gitlab.example.com/team/app.git
+sha=$(printf a%.0s {1..40})
+echo "Review: GO at $sha" >"$s/note"
+printf '| id | depends on |\n|---|---|\n| D1 | |\n' >"$s/gl/plan.md"
+printf '%s\n' 'Problem: p' 'Breadboard: b' 'Directions:' 'A: one' 'B: two' 'Pick: A: why' 'States: s' 'Motion: none' \
+	'Reuses: r' 'Criteria:' '1. shows the form at 390px' 'Taste calls: t' >"$s/run/spec.md"
+touch "$s/run/sheet-1.png" "$s/run/a-390.png"
+offgh() { # offgh <script> <args>...
+	local script=$1 name=${1##*/}
+	name=${name%.sh}
+	shift
+	: >"$s/calls"
+	(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls bash "$repo/skills/$script" "$@" </dev/null) >"$s/out" 2>"$s/err"
+	if [ $? = 7 ] && [ "$(wc -l <"$s/err")" -eq 1 ] && ! grep -qv '^auth token' "$s/calls" &&
+		grep -qx "$name: not on GitHub: origin is on gitlab.example.com, and gh has no login there; do this step by hand" "$s/err"; then
+		ok "$name: exit 7 off GitHub"
+	else bad "$name: exit 7 off GitHub"; fi
+}
+offgh maestro-code-review/scripts/review-prep.sh 1 main
+offgh maestro-code-review/scripts/review-prep.sh --qa 1 main
+offgh maestro-designer/scripts/design-pr.sh T-1 "$s/run" --title "Design: form"
+offgh maestro-qa-lead/scripts/merge-gate.sh 1
+offgh maestro-qa-lead/scripts/merge-reviewed.sh 1 "$sha" main "$sha"
+offgh maestro-qa-lead/scripts/wait-review.sh 1 "$sha"
+offgh maestro-software-engineer/scripts/plan-ready.sh plan.md
+offgh maestro-software-engineer/scripts/pr-body-lint.sh 1
+offgh maestro-working-principles/scripts/post-verdict.sh 1 "$sha" "$s/note"
+# ssh -G stand-in: github-work is an alias of github.com in ssh's config.
+printf '#!/usr/bin/env bash\n[ "$1" = -G ] || exit 1\ncase $2 in github-work) echo "hostname github.com" ;; *) echo "hostname $2" ;; esac\n' >"$s/glbin/ssh"
+chmod +x "$s/glbin/ssh"
+for t in git tr; do ln -s "$(command -v "$t")" "$s/nogh/$t"; done
+(cd "$s/gl" && PATH=$s/nogh "$BASH" "$og" x) >"$s/out" 2>"$s/err"
+if [ $? = 7 ] && grep -qx "x: not on GitHub: gh isn't installed; do this step by hand" "$s/err"; then
+	ok "on-github: exit 7 with no gh"
+else bad "on-github: exit 7 with no gh"; fi
+for u in https://github.com/o/r.git git@github.com:o/r.git ssh://git@ssh.github.com:443/o/r.git https://x.ghe.com/o/r \
+	https://git.corp.example/o/r "$s/w" file:///srv/r.git git@gitlab.com:o/r.git git@github-work:o/r.git \
+	ssh://git@github-work/o/r.git https://github-work/o/r.git; do
+	git -C "$s/gl" remote set-url origin "$u"
+	code=0
+	case $u in *gitlab* | *corp* | https://github-work/*) code=7 ;; esac
+	(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls bash "$og" x) >"$s/out" 2>"$s/err"
+	got=$?
+	(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls GH_HOST=git.corp.example bash "$og" x) >"$s/out" 2>"$s/err"
+	ghost=$?
+	case $u in *corp*) codeh=0 ;; *) codeh=$code ;; esac
+	if [ "$got$ghost" = "$code$codeh" ]; then ok "on-github: $u exits $code, $codeh with GH_HOST"; else bad "on-github: $u exits $got, $ghost; want $code, $codeh"; fi
+done
+
 [ "$fail" = 0 ] && echo "ok: scripts"
 exit "$fail"

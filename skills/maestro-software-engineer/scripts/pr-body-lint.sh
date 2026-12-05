@@ -24,7 +24,8 @@
 #
 # Prints any warn lines, then ok, exit 0; or a fail line per problem,
 # then any warn lines, exit 1. Exit 2: usage; 6: gh or git couldn't
-# read the PR, body or diff.
+# read the PR, body or diff; 7: for a PR, origin isn't on GitHub or gh
+# is missing (on-github.sh), so pass --file.
 set -uo pipefail
 
 die() { echo "pr-body-lint: $2" >&2; exit "$1"; }
@@ -47,6 +48,7 @@ else
 fi
 
 if [ -n "$pr" ]; then
+	bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" pr-body-lint || exit
 	view=$(gh pr view "$pr" --json headRefOid,body --jq '.headRefOid, .body') || die 6 "gh couldn't read PR $pr"
 	head=${view%%$'\n'*}
 	case $view in
