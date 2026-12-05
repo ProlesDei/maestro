@@ -359,16 +359,20 @@ offgh maestro-qa-lead/scripts/wait-review.sh 1 "$sha"
 offgh maestro-software-engineer/scripts/plan-ready.sh plan.md
 offgh maestro-software-engineer/scripts/pr-body-lint.sh 1
 offgh maestro-working-principles/scripts/post-verdict.sh 1 "$sha" "$s/note"
+# ssh -G stand-in: github-work is an alias of github.com in ssh's config.
+printf '#!/usr/bin/env bash\n[ "$1" = -G ] || exit 1\ncase $2 in github-work) echo "hostname github.com" ;; *) echo "hostname $2" ;; esac\n' >"$s/glbin/ssh"
+chmod +x "$s/glbin/ssh"
 for t in git tr; do ln -s "$(command -v "$t")" "$s/nogh/$t"; done
 (cd "$s/gl" && PATH=$s/nogh "$BASH" "$og" x) >"$s/out" 2>"$s/err"
 if [ $? = 7 ] && grep -qx "x: not on GitHub: gh isn't installed; do this step by hand" "$s/err"; then
 	ok "on-github: exit 7 with no gh"
 else bad "on-github: exit 7 with no gh"; fi
 for u in https://github.com/o/r.git git@github.com:o/r.git ssh://git@ssh.github.com:443/o/r.git https://x.ghe.com/o/r \
-	https://git.corp.example/o/r "$s/w" file:///srv/r.git git@gitlab.com:o/r.git; do
+	https://git.corp.example/o/r "$s/w" file:///srv/r.git git@gitlab.com:o/r.git git@github-work:o/r.git \
+	ssh://git@github-work/o/r.git https://github-work/o/r.git; do
 	git -C "$s/gl" remote set-url origin "$u"
 	code=0
-	case $u in *gitlab* | *corp*) code=7 ;; esac
+	case $u in *gitlab* | *corp* | https://github-work/*) code=7 ;; esac
 	(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls bash "$og" x) >"$s/out" 2>"$s/err"
 	got=$?
 	(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls GH_HOST=git.corp.example bash "$og" x) >"$s/out" 2>"$s/err"
