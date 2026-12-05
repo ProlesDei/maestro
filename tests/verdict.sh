@@ -59,7 +59,7 @@ if run bash "$post" 7 "$H" - <"$s/note" && [ "$(cat "$s/out")" = 4242 ] && cmp -
 	ok "post: GO accepted, id printed, note posted whole"
 else bad "post: GO accepted"; fi
 
-for first in "$pass" "Kickback: 2 blockers at $H" "Kickback: QA fail at $H (PR u)" "Escalation: review at $H: round cap" "Escalation: QA at $H" "Rereview: QA at $H: needs review" "Rereview: pass at $H (PR u), gated on $G" "Rereview: 2 blockers at $H"; do
+for first in "$pass" "Kickback: 2 blockers at $H" "Kickback: 1 blocker at $H" "Kickback: QA fail at $H (PR u)" "Escalation: review at $H: round cap" "Escalation: QA at $H" "Rereview: QA at $H: needs review" "Rereview: pass at $H (PR u), gated on $G" "Rereview: 2 blockers at $H" "Rereview: 1 blocker at $H"; do
 	pr "$H" && echo "$first" >"$s/note"
 	if run bash "$post" 7 "$H" "$s/note" && posted; then ok "post: accepts ${first%% at *}"; else bad "post: accepts ${first%% at *}"; fi
 done
@@ -108,6 +108,11 @@ refuse "a Kickback after a Rereview: pass" "$H" false main -- "$rr" "$pass" "Kic
 refuse "another base" "$H" false dev -- "$go" "$pass"
 pr "$H" && say OWNER x "Kickback: 1 blockers at $H2" && say OWNER x "Escalation: review at $H2: round cap" && say OWNER x "$rr" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: a Rereview: pass at the head stands for review's GO"; else bad "gate: Rereview: pass at the head"; fi
+echo 'Base branch: dev' >"$s/t/AGENTS.md"
+pr "$H" false dev && say MEMBER x "$go" && say NONE bot "$pass"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: takes the base the notes declare"; else bad "gate: notes' base"; fi
+refuse "main when the notes declare another base" "$H" false main -- "$go" "$pass"
+rm "$s/t/AGENTS.md"
 pr "$H" && say OWNER x "$go"
 if run bash "$gate" --spec 7; [ $? = 1 ] && ! merged; then ok "gate: refuses --spec without a tier 0 GO"; else bad "gate: --spec tier 1"; fi
 pr "$H" && say OWNER x "$go" && say NONE stranger "$pass"

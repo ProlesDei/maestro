@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pr-body-lint.sh: check a PR body for the screenshot rule in
+# pr-body-lint.sh: check a PR body for the screenshot and revert rules in
 # maestro-working-principles references/build.md, "Pull requests",
 # before the handoff.
 #
@@ -9,8 +9,8 @@
 #     Reads the body from the file; the head is HEAD, and the changed
 #     files are HEAD's diff from <main>.
 #   With --diff-from, the changed files come from git, <main>...<head>;
-#   without it, from gh for a PR and from the remote's default branch
-#   for a file.
+#   without it, from gh for a PR and, for a file, from the base branch
+#   the agent notes declare (base-branch.sh), else the remote's default.
 #
 # Every body needs the line "No visible UI change" or the line
 # "Screenshots: at <full head sha>" with 4 or more embedded images
@@ -19,7 +19,8 @@
 # test or story, is a UI file: with neither line, the fail names it;
 # with "No visible UI change", a warn line does. Any other file under
 # an email, emails, templates, pages, app or components folder, or a
-# UI test or story, may be one: a warn line names it.
+# UI test or story, may be one: a warn line names it. Every body also
+# needs a line that opens "Revert: " and says how to undo the change.
 #
 # Prints any warn lines, then ok, exit 0; or a fail line per problem,
 # then any warn lines, exit 1. Exit 2: usage; 6: gh or git couldn't
@@ -60,7 +61,13 @@ else
 	body=$(cat "$file") || die 6 "can't read $file"
 	head=$(git rev-parse --verify -q HEAD) || die 6 "git couldn't read HEAD"
 	if [ -z "$base" ]; then
-		base=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || base=origin/main
+		base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
+			die 6 "the agent notes' Base branch: line names no valid branch"
+		if [ -n "$base" ]; then
+			base=origin/$base
+		else
+			base=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || base=origin/main
+		fi
 	fi
 fi
 if [ -n "$base" ]; then
@@ -132,6 +139,14 @@ elif [ -n "$ui" ]; then
 else
 	fail "no line 'No visible UI change'; if a screen looks or acts different, embed screenshots and 'Screenshots: at $head' instead"
 	[ -z "$maybe" ] || warn="these files may change a screen:$maybe; if one looks or acts different, embed screenshots instead"
+fi
+why=''
+if ! printf '%s\n' "$body" | grep -qE '^Revert:[[:space:]]*[^[:space:]]'; then
+	if printf '%s\n' "$body" | grep -q 'Revert:'; then
+		fail "'Revert:' must open its own line, with how to undo the change after it: no bullet, backticks or bold"
+	else
+		fail "no line 'Revert: <how to undo this change>', such as 'Revert: git revert -m1 <merge>', plus each migration, data change or flag to undo"
+	fi
 fi
 [ -z "$warn" ] || echo "warn $warn"
 

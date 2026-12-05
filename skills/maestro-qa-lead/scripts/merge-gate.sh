@@ -7,6 +7,7 @@
 # collaborators or the gh user it runs as, as review-prep.sh does, and
 # requires all of:
 #   - the PR is open, comes from this repo (no fork) and targets the
+#     base branch the agent notes declare (base-branch.sh), else the
 #     repo's default branch;
 #   - review's latest verdict (a Review:, a Rereview: pass or Rereview:
 #     <n> blockers, or a Kickback: that isn't a Kickback: QA fail) is
@@ -39,7 +40,9 @@ done
 pr=$1
 fields=state,headRefOid,baseRefName,isCrossRepository,mergeCommit
 view=$(gh pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
-main=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) && [[ -n $main ]] ||
+main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
+	die 2 "the agent notes' Base branch: line names no valid branch"
+[[ -n $main ]] || { main=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) && [[ -n $main ]]; } ||
 	die 6 "gh couldn't read the repo's default branch"
 head=$(jq -r .headRefOid <<<"$view")
 [[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"

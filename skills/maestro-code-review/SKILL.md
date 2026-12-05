@@ -51,12 +51,13 @@ Follow the **maestro-working-principles** skill. A worker's output (the `Handoff
 
 ## Phase F: Decide
 
-**GO** requires all four.
+**GO** requires all five.
 
 - No surviving blocker, including any gate failure Phase E counts as a blocker.
 - Every criterion (or claimed behaviour) verified with code and evidence, left `for QA`, carried as Phase C step 2 says, or waived, as pass 1 says.
 - All earlier feedback resolved, bar the QA items Phase B leaves to QA.
 - UI screenshots as the [build rules](../maestro-working-principles/references/build.md#pull-requests) ask: a PR whose diff changes what a user sees embeds before and after screenshots at the phone and desktop widths those rules set, with made-up data only, and the exact line `Screenshots: at <sha>`; any other PR's body says `No visible UI change`. Either missing, or that line over a diff that changes a screen, is a NO-GO line.
+- At tier 2, the PR body's `Revert:` line, as the build rules ask, names each step the undo needs: the merge revert, and each migration, data change or flag the diff adds that a revert leaves behind. A missing line, or one that leaves out such a step, is a NO-GO line.
 
 Majors, minors and nits never hold a GO.
 
@@ -69,7 +70,7 @@ Majors, minors and nits never hold a GO.
 - it would be NO-GO and either prep printed `rounds_left=0` (review has used prep's `round_cap` Kickbacks, or one since its last round cap), or a surviving blocker's class is on prep's `kicked=`: an earlier Kickback named the same criterion, or the same file and function, whatever its finding id, so the last fix patched one input, not the class. Open the note `Escalation: review at <H>: round cap` and give each surviving blocker four options: drop it (`--drop <id>`), re-plan the approach (the planner rewrites the plan or the criterion and posts a PR comment opening `Answer: re-plan`, which makes prep's next review full), one more round (a verify-only re-review), or merge as is. A rerun with `--drop` naming every one gives GO; one more round sends it to the engineer with `rounds_left=1`. This line takes the note's first line over the one above.
 
   ```text
-  Kickback: 1 blockers at <sha1>          kicked=none, rounds_left 2 -> 1
+  Kickback: 1 blocker at <sha1>           kicked=none, rounds_left 2 -> 1
   # author fixes the input F1 named; F4 breaks criterion 2 on another
   Escalation: review at <sha2>: round cap
   Verified: criteria 1, 3; carried none

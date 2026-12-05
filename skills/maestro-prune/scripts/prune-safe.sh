@@ -40,6 +40,9 @@ common=$(git rev-parse --path-format=absolute --git-common-dir) || die 1 'no git
 fetch() { GIT_TERMINAL_PROMPT=0 git fetch --quiet --prune --no-prune-tags origin 2>&1; }
 err=$(fetch) || { sleep 2 && err=$(fetch); } || die 1 "git fetch origin failed: $(head -n 1 <<<"$err")"
 
+# The base branch the agent notes declare, else the remote's default.
+[[ -n $main ]] || main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
+	die 2 "the agent notes' Base branch: line names no valid branch"
 if [[ -z $main ]]; then
 	main=$(git ls-remote --symref origin HEAD 2>/dev/null |
 		sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p' || true)
