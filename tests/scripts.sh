@@ -21,6 +21,7 @@ git init -q "$s/g"
 gd=$s/g/.git/maestro/gate
 g() { (cd "$s/g" && bash "$gate" "$@") >"$s/out" 2>"$s/err"; }
 last() { [ "$(tail -n 1 "$s/err")" = "$1" ]; }
+nq() { set -- "$gd"/q-*; if [ -L "$1" ]; then echo $#; else echo 0; fi; }
 
 g -- sh -c 'echo hi; echo oops >&2; exit 3'
 if [ $? = 3 ] && grep -qx hi "$s/out" && grep -qx oops "$s/out" && grep -qE '^gate: slot 1/[1-4] waited [0-9]+s$' "$s/err" &&
@@ -57,10 +58,62 @@ if MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=5 g -- true && last "gate: pass" && [ 
 else bad "gate: takes a dead holder's slot"; fi
 ln -s "$$" "$gd/slot-1"
 MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=1 g -- sh -c 'echo RAN'
-if [ $? = 75 ] && ! grep -q RAN "$s/out" && grep -qE '^gate: no-slot waited [0-9]+s$' "$s/err" && [ "$(readlink "$gd/slot-1")" = "$$" ]; then
-	ok "gate: gives up on a live holder's slot and leaves it"
-else bad "gate: gives up on a live holder's slot and leaves it"; fi
+if [ $? = 75 ] && ! grep -q RAN "$s/out" && grep -qE '^gate: no-slot waited [0-9]+s$' "$s/err" && [ "$(readlink "$gd/slot-1")" = "$$" ] &&
+	[ "$(nq)" = 0 ]; then
+	ok "gate: an explicit MAESTRO_GATE_WAIT gives up with 75, leaves the live slot and its own place"
+else bad "gate: an explicit MAESTRO_GATE_WAIT gives up with 75, leaves the live slot and its own place"; fi
 rm -f "$gd/slot-1"
+
+# A dead waiter's place is freed; with no MAESTRO_GATE_WAIT a run outlasts
+# a live holder, printing its place, and takes the slot once it dies.
+sh -c 'exit 0' &
+dead=$!
+wait "$dead"
+ln -s "$dead" "$gd/q-0000000001"
+ln -s "$dead" "$gd/slot-1"
+if MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=5 g -- true && last "gate: pass" && [ ! -L "$gd/slot-1" ] && [ "$(nq)" = 0 ]; then
+	ok "gate: frees a dead holder's slot and a dead waiter's place"
+else bad "gate: frees a dead holder's slot and a dead waiter's place"; fi
+sleep 3 &
+h=$!
+ln -s "$h" "$gd/slot-1"
+MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_PROGRESS=1 g -- true
+if [ $? = 0 ] && last "gate: pass" && grep -qE '^gate: queued 1/1, holder [0-9]+s, waited [0-9]+s$' "$s/err" &&
+	[ "$(grep -c '^gate: queued' "$s/err")" -ge 2 ]; then
+	ok "gate: with no cap, waits out a live holder and prints its place"
+else bad "gate: with no cap, waits out a live holder and prints its place"; fi
+wait "$h"
+
+# Three runs, one slot: they run in the order they queued, none gives up.
+# The first holds the slot until the other two are queued.
+rm -f "$s/order" "$s/go"
+until1() { local i=0; until eval "$1"; do i=$((i + 1)); [ "$i" -lt 100 ] || return 1; sleep 0.1; done; }
+queued() { [ "$(nq)" = "$1" ]; }
+hold='echo 1 >>"$1"; i=0; until [ -e "$2" ] || [ $i -ge 100 ]; do i=$((i + 1)); sleep 0.1; done'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c "$hold" _ "$s/order" "$s/go") >"$s/1.out" 2>"$s/1.err" &
+p1=$!
+until1 '[ -L "$gd/slot-1" ]'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c 'echo 2 >>"$1"' _ "$s/order") >"$s/2.out" 2>"$s/2.err" &
+p2=$!
+until1 'queued 1'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c 'echo 3 >>"$1"' _ "$s/order") >"$s/3.out" 2>"$s/3.err" &
+p3=$!
+until1 'queued 2'
+touch "$s/go"
+wait "$p1"; r1=$?
+wait "$p2"; r2=$?
+wait "$p3"; r3=$?
+cat "$s"/[123].out "$s"/[123].err >"$s/out"
+if [ "$r1$r2$r3" = 000 ] && [ "$(tr -d '\n' <"$s/order")" = 123 ] && ! grep -q no-slot "$s/out" && grep -q '^gate: queued 2/2' "$s/3.err"; then
+	ok "gate: three runs on one slot finish in the order they queued"
+else bad "gate: three runs on one slot finish in the order they queued (order: $(tr '\n' ' ' <"$s/order"))"; fi
+
+# Every skill file that sends a gate through gate.sh says exit 75 is no verdict.
+miss=$(grep -rlE '(^|[^-])gate\.sh' "$repo/skills" --include='*.md' | while IFS= read -r f; do
+	grep -q 'exit 75) is not a verdict' "$f" || echo "$f"
+done)
+if [ -z "$miss" ]; then ok "gate: every skill file naming gate.sh says exit 75 is not a verdict"
+else echo "$miss" >"$s/err"; bad "gate: every skill file naming gate.sh says exit 75 is not a verdict"; fi
 
 # load-timeout: a signature or exit 124, only above twice the cpus.
 printf '# load signatures\n\ncode_graph\n' >"$gd/load-signatures"
