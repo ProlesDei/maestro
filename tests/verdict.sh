@@ -78,6 +78,27 @@ pr "$H" && echo "$go" >"$s/note" && touch "$s/gh/down"
 if run bash "$post" 7 "$H" "$s/note"; [ $? = 6 ] && ! posted; then ok "post: exit 6 when gh can't read"; else bad "post: gh down"; fi
 if run bash "$post" 7 "$H"; [ $? = 2 ]; then ok "post: usage"; else bad "post: usage"; fi
 
+# The stats row check only warns: no row, a row, no git repo.
+warn="post-verdict: no stats row for 7@${H:0:12}; run stat.sh"
+pr "$H" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note" && posted && [ "$(cat "$s/err")" = "$warn" ]; then
+	ok "post: warns, exit 0, with no stats row for the PR and head"
+else bad "post: warns with no stats row"; fi
+printf '%s\n' pr=7 "H=$H" mode=full "S=$(date +%s)" >"$s/prep.txt"
+(cd "$s/t" && bash "$repo/skills/maestro-working-principles/scripts/stat.sh" review "$s/prep.txt" verdict=GO tier=1 route=none effort=high blockers=0) >/dev/null
+pr "$H" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note" && posted && [ ! -s "$s/err" ]; then
+	ok "post: no warning once stat.sh logged the PR and head"
+else bad "post: no warning once stat.sh logged"; fi
+pr "$H2" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note"; [ $? = 1 ] && ! posted && ! grep -q 'stats row' "$s/err"; then
+	ok "post: a refusal keeps exit 1 and no stats warning"
+else bad "post: a refusal keeps exit 1"; fi
+mkdir "$s/nogit" && pr "$H" && echo "$go" >"$s/note"
+if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err" && posted && [ ! -s "$s/err" ]; then
+	ok "post: no stats warning outside a git repo"
+else bad "post: no stats warning outside a git repo"; fi
+
 want="gh pr merge 7 --merge --delete-branch --match-head-commit $H"
 pr "$H" && say MEMBER x "$go" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ] && ! merged; then
