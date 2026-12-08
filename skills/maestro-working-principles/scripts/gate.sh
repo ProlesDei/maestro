@@ -7,9 +7,14 @@
 #
 # Slots live in maestro/gate/ under the git common dir. N is
 # MAESTRO_GATE_SLOTS, else a quarter of the cpus, at most 4 and never
-# below 1. It waits up to MAESTRO_GATE_WAIT seconds (default 1200) for a
-# slot, prints "gate: slot <k>/<N> waited <s>s" on stderr, runs the
-# command under nice and prints its output, stderr merged into stdout.
+# below 1. Waiters queue first come, first served, and wait as long as
+# the holders run: a dead holder's slot or a dead waiter's place is freed.
+# While it waits it prints "gate: queued <pos>/<len>, holder <age>s,
+# waited <s>s" on stderr, at once and then every MAESTRO_GATE_PROGRESS
+# seconds (default 60); <age> is the oldest slot's. MAESTRO_GATE_WAIT, when
+# set, caps the wait in seconds; with no cap set it never gives up. Then it
+# prints "gate: slot <k>/<N> waited <s>s" on stderr, runs the command
+# under nice and prints its output, stderr merged into stdout.
 # The last stderr line is the verdict:
 #   gate: pass                  the command exited 0
 #   gate: load-timeout <name>   it failed while the 1-minute load was
@@ -19,7 +24,9 @@
 #                               maestro/gate/load-signatures (one regex
 #                               per line, # for comments; name: that line)
 #   gate: fail                  any other failure
-#   gate: no-slot waited <s>s   no slot came free; the command never ran
+#   gate: no-slot waited <s>s   MAESTRO_GATE_WAIT ran out; the command
+#                               never ran. Not a verdict: run the same
+#                               gate again, never its suites piecemeal.
 # Exit: the command's own code; 75 on no-slot; 2 on bad usage; 1 when
 # git or the slot folder fails. MAESTRO_GATE_LOADAVG names a file read
 # in place of /proc/loadavg.
@@ -45,13 +52,26 @@ case $n in
 	;;
 esac
 [ "$n" -ge 1 ] || n=1
-wait_max=${MAESTRO_GATE_WAIT:-1200}
+wait_max=${MAESTRO_GATE_WAIT-}
 case $wait_max in *[!0-9]*) die 2 "MAESTRO_GATE_WAIT must be whole seconds" ;; esac
+every=${MAESTRO_GATE_PROGRESS:-60}
+case $every in *[!0-9]*) die 2 "MAESTRO_GATE_PROGRESS must be whole seconds" ;; esac
 
 # A slot is a symlink whose target is the holder's pid: ln -s makes it
-# and names its holder in one step. A holder that died leaves its link;
-# a waiter removes it under the reclaim folder, so two waiters can't
-# both remove one and take the slot a third just made.
+# and names its holder in one step. So is a waiter's place in the queue,
+# q-<ticket>. A process that died leaves its link; reap removes it under
+# the reclaim folder, so two waiters can't both remove one and the link a
+# third just made.
+reap() { # reap <link> <dead pid>
+	if mkdir "$dir/reclaim" 2>/dev/null; then
+		[ "$(readlink "$1" 2>/dev/null)" != "$2" ] || rm -f -- "$1"
+		rmdir "$dir/reclaim"
+		return 0
+	fi
+	# A reclaimer killed inside that step leaves the folder.
+	[ -z "$(find "$dir/reclaim" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$dir/reclaim" 2>/dev/null
+	return 1
+}
 slot=
 take() {
 	local k p
@@ -62,20 +82,67 @@ take() {
 			return 0
 		fi
 		p=$(readlink "$dir/slot-$k" 2>/dev/null) || p=
-		if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
-			if mkdir "$dir/reclaim" 2>/dev/null; then
-				[ "$(readlink "$dir/slot-$k" 2>/dev/null)" != "$p" ] || rm -f -- "$dir/slot-$k"
-				rmdir "$dir/reclaim"
-				continue
-			fi
-			# A reclaimer killed inside that step leaves the folder.
-			[ -z "$(find "$dir/reclaim" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$dir/reclaim" 2>/dev/null
+		if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && reap "$dir/slot-$k" "$p"; then
+			continue
 		fi
 		k=$((k + 1))
 	done
 	return 1
 }
+
+# The ticket is one above the highest live one; ln -s settles a tie.
+q=
+enqueue() {
+	local f t
+	t=0
+	for f in "$dir"/q-*; do
+		f=${f##*/q-}
+		case $f in '' | *[!0-9]*) continue ;; esac
+		[ "$((10#$f))" -le "$t" ] || t=$((10#$f))
+	done
+	while :; do
+		t=$((t + 1))
+		f=$(printf '%s/q-%010d' "$dir" "$t")
+		if ln -s "$$" "$f" 2>/dev/null; then
+			q=$f
+			return 0
+		fi
+		[ -L "$f" ] || die 1 "can't write $dir"
+	done
+}
+# Sets pos, this ticket's place among the live ones from 1, and len.
+place() {
+	local f p t me
+	me=${q##*/q-}
+	me=$((10#$me))
+	pos=1 len=0
+	for f in "$dir"/q-*; do
+		t=${f##*/q-}
+		case $t in '' | *[!0-9]*) continue ;; esac
+		p=$(readlink "$f" 2>/dev/null) || continue
+		if [ "$p" != "$$" ] && ! kill -0 "$p" 2>/dev/null; then
+			reap "$f" "$p"
+			continue
+		fi
+		len=$((len + 1))
+		[ "$((10#$t))" -ge "$me" ] || pos=$((pos + 1))
+	done
+}
+# The age in seconds of the oldest held slot, 0 when none is held.
+age() {
+	local f m now old
+	now=$(date +%s)
+	old=$now
+	for f in "$dir"/slot-*; do
+		[ -L "$f" ] || continue
+		m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || continue
+		case $m in '' | *[!0-9]*) continue ;; esac
+		[ "$m" -ge "$old" ] || old=$m
+	done
+	echo $((now - old))
+}
 release() {
+	[ -z "$q" ] || [ "$(readlink "$q" 2>/dev/null)" != "$$" ] || rm -f -- "$q"
 	[ -z "$slot" ] || [ "$(readlink "$dir/slot-$slot" 2>/dev/null)" != "$$" ] || rm -f -- "$dir/slot-$slot"
 	[ -z "${tmp-}" ] || rm -rf -- "$tmp"
 }
@@ -85,13 +152,23 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 start=$SECONDS
-until take; do
-	if [ $((SECONDS - start)) -ge "$wait_max" ]; then
+said=
+enqueue
+while :; do
+	place
+	[ "$pos" != 1 ] || ! take || break
+	if [ -n "$wait_max" ] && [ $((SECONDS - start)) -ge "$wait_max" ]; then
 		echo "gate: no-slot waited $((SECONDS - start))s" >&2
 		exit 75
 	fi
+	if [ -z "$said" ] || [ $((SECONDS - said)) -ge "$every" ]; then
+		echo "gate: queued $pos/$len, holder $(age)s, waited $((SECONDS - start))s" >&2
+		said=$SECONDS
+	fi
 	sleep 1
 done
+rm -f -- "$q"
+q=
 echo "gate: slot $slot/$n waited $((SECONDS - start))s" >&2
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/maestro-gate.XXXXXXXX") || die 1 "can't make a temp folder"
