@@ -5,10 +5,11 @@
 # Exit 0: review's GO at that head (Review: GO at <sha>, Rereview: pass
 # at <sha>, or Review: pass <sha>); 1: review's NO-GO at that head (a
 # Kickback: that isn't a Kickback: QA fail, Rereview: <n> blockers,
-# Review: NO-GO or Review: blockers, or Escalation: review), so QA stops
-# and posts nothing; 2: usage; 3: timed out; 4: the
-# PR's head moved off <head-sha>; 6: gh failed three polls in a row;
-# 7: origin isn't on GitHub or gh is missing (on-github.sh).
+# Review: NO-GO, Review: blockers, a bare NO-GO, or Escalation: review),
+# so QA stops and posts nothing; 2: usage; 3: timed out; 4: the PR's
+# head moved off <head-sha>; 6: gh failed three polls in a row, or the
+# last one before the time ran out; 7: origin isn't on GitHub or gh is
+# missing (on-github.sh). qa-gate.sh runs it for one look.
 # Like review-prep.sh, it trusts a comment only from the repo's owner,
 # members or collaborators or the gh user it runs as.
 set -euo pipefail
@@ -49,7 +50,8 @@ poll() {
 		case $l in
 		"Review: GO at "* | "Review: pass "* | "Rereview: pass at "*) at "$l" && state=go line=$l ;;
 		"Kickback: QA fail"*) ;;
-		"Kickback:"* | "Rereview: "[0-9]* | "Review: NO-GO"* | "Review: blockers"* | "Escalation: review at "*) at "$l" && state=nogo line=$l ;;
+		"Kickback:"* | "Rereview: "[0-9]* | "Review: NO-GO"* | "Review: blockers"* | "Escalation: review at "* | NO-GO | NO-GO[!A-Za-z0-9_-]*)
+			at "$l" && state=nogo line=$l ;;
 		esac
 	done <<<"$firsts"
 	return 0
@@ -69,6 +71,7 @@ while :; do
 		[ "$fails" -lt 3 ] || die 6 "gh couldn't read PR $pr three times in a row"
 	fi
 	if [ $((SECONDS - start + interval)) -ge $((timeout * 60)) ]; then
+		[ "$fails" = 0 ] || die 6 "gh couldn't read PR $pr on the last poll"
 		echo "wait-review: no review verdict at $head after $timeout min"
 		exit 3
 	fi

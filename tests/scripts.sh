@@ -378,6 +378,57 @@ sgr bash "$sg" --
 if [ $? = 2 ]; then ok "sandbox-guard: usage needs a command after --"; else bad "sandbox-guard: usage needs a command after --"; fi
 rmdir "$tmpd"
 
+# qa-gate.sh: QA starts only on review's GO at the head, unless it is the
+# final round or the agent notes allow parallel QA, and never on a head
+# review rejected, in any verdict form.
+qg=$repo/skills/maestro-qa-lead/scripts/qa-gate.sh
+mkdir -p "$s/qbin" "$s/qfx"
+cat >"$s/qbin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+"api user") echo me ;;
+"pr view") echo "$QHEAD" ;;
+"api --paginate") cat "$QFX/comments.json" ;;
+*) echo "gh stand-in: $*" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$s/qbin/gh"
+git init -q "$s/q" && git -C "$s/q" commit -q --allow-empty -m init
+qh=1111111111111111111111111111111111111111 qo=2222222222222222222222222222222222222222
+qgate() { # qgate <name> <exit> <want line start> <final_round> <comment body>...
+	local name=$1 code=$2 line=$3 fin=$4 rc
+	shift 4
+	jq -n '[$ARGS.positional[] | {author_association: "MEMBER", user: {login: "x"}, body: .}]' --args "$@" >"$s/qfx/comments.json"
+	(cd "$s/q" && PATH=$s/qbin:$PATH QFX=$s/qfx QHEAD=$qh bash "$qg" 1 "$qh" "$fin") >"$s/out" 2>"$s/err"
+	rc=$?
+	if [ "$rc" = "$code" ] && [ "$(wc -l <"$s/out")" -eq 1 ] && [[ $(cat "$s/out") == "$line"* ]] && [ ! -s "$s/err" ]; then
+		ok "qa-gate: $name"
+	else bad "qa-gate: $name (exit $rc, want $code)"; fi
+}
+rej="qa_start=rejected: QA not needed: review rejected $qh: "
+qgate "Kickback at the head is rejected" 1 "${rej}Kickback: 2 blockers" no "Kickback: 2 blockers at $qh"
+qgate "Review: NO-GO at the head is rejected" 1 "${rej}Review: NO-GO" no "Review: NO-GO at $qh"
+qgate "a bare NO-GO at the head is rejected" 1 "${rej}NO-GO** at" no "**NO-GO** at $qh"
+qgate "Review: blockers at the head is rejected" 1 "${rej}Review: blockers" no "Review: blockers at $qh"
+qgate "Rereview: <n> blockers at the head is rejected" 1 "${rej}Rereview: 1 blockers" no "Rereview: 1 blockers at $qh"
+qgate "Escalation at the head is rejected" 1 "${rej}Escalation: review" no "Escalation: review at $qh: round cap"
+qgate "a rejection stops QA on the final round too" 1 "$rej" yes "Kickback: 1 blocker at $qh"
+qgate "review's GO at the head is go" 0 "qa_start=go: Review: GO at $qh" no "Kickback: 1 blocker at $qo" "Review: GO at $qh (PR u), tier 0, gated on $qo"
+qgate "no verdict yet is wait" 3 "qa_start=wait: " no
+qgate "QA's own fail at the head is no review verdict" 3 "qa_start=wait: " no "Kickback: QA fail at $qh (PR u), tier 1, on main at $qo"
+qgate "a Kickback at an old sha doesn't block a new head" 3 "qa_start=wait: " no "Kickback: 2 blockers at $qo" "**NO-GO** at $qo"
+qgate "the final round is final" 0 "qa_start=final: " yes "Kickback: 2 blockers at $qo"
+echo '- `Parallel QA: yes`' >"$s/q/AGENTS.md"
+qgate "the notes' Parallel QA: yes is parallel" 0 "qa_start=parallel: " no "Kickback: 2 blockers at $qo"
+qgate "the notes can't start QA on a rejected head" 1 "$rej" no "Kickback: 2 blockers at $qh"
+echo 'Parallel QA: no' >"$s/q/AGENTS.md"
+qgate "the notes' Parallel QA: no still waits" 3 "qa_start=wait: " no
+rm "$s/q/AGENTS.md"
+(cd "$s/q" && PATH=$s/qbin:$PATH QFX=$s/qfx QHEAD=$qo bash "$qg" 1 "$qh" no) >"$s/out" 2>"$s/err"
+if [ $? = 4 ] && grep -qx "qa_start=moved: head moved off $qh to $qo" "$s/out"; then ok "qa-gate: a moved head is moved"; else bad "qa-gate: a moved head is moved"; fi
+(cd "$s/q" && PATH=$s/qbin:$PATH bash "$qg" 1 "$qh" maybe) >"$s/out" 2>"$s/err"
+if [ $? = 2 ]; then ok "qa-gate: final_round must be yes or no"; else bad "qa-gate: final_round must be yes or no"; fi
+
 # Off GitHub: each script that needs gh exits 7 up front with one line,
 # calling gh for nothing but a login check.
 og=$repo/skills/maestro-working-principles/scripts/on-github.sh
@@ -409,6 +460,7 @@ offgh maestro-designer/scripts/design-pr.sh T-1 "$s/run" --title "Design: form"
 offgh maestro-qa-lead/scripts/merge-gate.sh 1
 offgh maestro-qa-lead/scripts/merge-reviewed.sh 1 "$sha" main "$sha"
 offgh maestro-qa-lead/scripts/wait-review.sh 1 "$sha"
+offgh maestro-qa-lead/scripts/qa-gate.sh 1 "$sha" no
 offgh maestro-software-engineer/scripts/plan-ready.sh plan.md
 offgh maestro-software-engineer/scripts/pr-body-lint.sh 1
 offgh maestro-working-principles/scripts/post-verdict.sh 1 "$sha" "$s/note"
