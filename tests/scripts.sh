@@ -343,14 +343,14 @@ chmod +x "$s/qbin/gh"
 git init -q "$s/q" && git -C "$s/q" commit -q --allow-empty -m init
 qh=1111111111111111111111111111111111111111 qo=2222222222222222222222222222222222222222
 qgate() { # qgate <name> <exit> <want line start> <final_round> <comment body>...
-	local name=$1 want=$2 line=$3 fin=$4 rc
+	local name=$1 code=$2 line=$3 fin=$4 rc
 	shift 4
 	jq -n '[$ARGS.positional[] | {author_association: "MEMBER", user: {login: "x"}, body: .}]' --args "$@" >"$s/qfx/comments.json"
 	(cd "$s/q" && PATH=$s/qbin:$PATH QFX=$s/qfx QHEAD=$qh bash "$qg" 1 "$qh" "$fin") >"$s/out" 2>"$s/err"
 	rc=$?
-	if [ "$rc" = "$want" ] && [ "$(wc -l <"$s/out")" -eq 1 ] && [[ $(cat "$s/out") == "$line"* ]] && [ ! -s "$s/err" ]; then
+	if [ "$rc" = "$code" ] && [ "$(wc -l <"$s/out")" -eq 1 ] && [[ $(cat "$s/out") == "$line"* ]] && [ ! -s "$s/err" ]; then
 		ok "qa-gate: $name"
-	else bad "qa-gate: $name (exit $rc, want $want)"; fi
+	else bad "qa-gate: $name (exit $rc, want $code)"; fi
 }
 rej="qa_start=rejected: QA not needed: review rejected $qh: "
 qgate "Kickback at the head is rejected" 1 "${rej}Kickback: 2 blockers" no "Kickback: 2 blockers at $qh"
