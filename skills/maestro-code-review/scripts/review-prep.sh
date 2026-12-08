@@ -388,6 +388,12 @@ comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 
 trusted='.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body'
 firsts=$(jq -r --arg me "$me" "$trusted"' | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")' <<<"$comments") ||
 	die 1 "gh couldn't read PR $pr's comments"
+# A review or QA Escalation from before the Reason: line warns; its
+# rounds count as before.
+old_esc=$(jq -rs --arg me "$me" '[.[] | '"$trusted"' | split("\n") | map(sub("\r$"; ""))
+	| select((map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "") | test("^Escalation: (review|QA) at "))
+		and (any(.[]; test("^Reason: ")) | not))] | length' <<<"$comments") || die 1 "jq couldn't read PR $pr's escalations"
+[ "$old_esc" = 0 ] || echo "review-prep: warning: $old_esc old Escalation(s) without Reason: treated as other; rounds count as before" >&2
 # classes: one line per line of firsts, "|" then each blocker line's
 # class, ";" apart: "criterion <n>" or <file>:<function> from
 # "- F<n> [blocker...] <file:line> (<criterion n | function>)", else, on
