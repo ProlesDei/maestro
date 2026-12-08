@@ -19,7 +19,9 @@
 #     <head> came after either.
 # <head> is the PR's headRefOid now. Then it runs
 #   gh pr merge <pr> --merge --delete-branch --match-head-commit <head>
-# and --dry-run prints that command instead.
+# and --dry-run prints that command instead. Before either, it prints on
+# stderr the latest review or QA Escalation's Follow-ups: list, what stays
+# open, and warns of an old Escalation with no Reason: line.
 # Exit 0: merged, the merge commit on stdout (--dry-run: the command);
 # 1: refused, a check above failed; 2: usage; 5: not merged (queued,
 # auto-merge or refused), with gh's reason; 6: gh couldn't read the
@@ -53,8 +55,9 @@ why=$(jq -r --arg main "$main" '[
 	if .isCrossRepository then "fork" else empty end] | join(", ")' <<<"$view")
 [[ -z $why ]] || die 1 "PR $pr: $why"
 me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
-firsts=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments" | jq -r --arg me "$me" \
-	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")') ||
+comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 6 "gh couldn't read PR $pr's comments"
+firsts=$(jq -r --arg me "$me" \
+	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")' <<<"$comments") ||
 	die 6 "gh couldn't read PR $pr's comments"
 # sha_after <line> <text>: the full sha right after the first <text>.
 sha_after() {
@@ -87,6 +90,20 @@ else
 fi
 ((stop_n < rv_n)) && { [[ -n $spec ]] || ((stop_n < qa_n)); } ||
 	die 1 "a later note at head $head stops the merge: ${stop:0:80}"
+# Each review or QA Escalation: an old one with no Reason: line warns;
+# the latest one that lists Follow-ups prints them for whoever merges.
+jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me))
+	| .body | split("\n") | map(sub("\r$"; ""))
+	| (map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")) as $f
+	| select($f | test("^Escalation: (review|QA) at "))
+	| ([to_entries[] | select(.value | test("^\\s*Follow-ups:")) | .key] | .[0]) as $i
+	| {f: $f, old: (any(.[]; test("^Reason: ")) | not),
+		fu: (if $i == null then [] else [.[$i] | sub("^\\s*Follow-ups:\\s*"; "") | select(test("\\S"))]
+			+ (.[$i + 1:] | ([to_entries[] | select(.value | test("^\\s*- ") | not) | .key] | .[0]) as $e | if $e == null then . else .[:$e] end) end
+			| map(select(test("^\\s*(- )?none[\\s.]*$"; "i") | not)))}]
+	| (map(select(.old)) | length | select(. > 0) | "merge-gate: warning: \(.) old Escalation(s) without Reason: treated as other"),
+	(map(select(.fu != [])) | last // empty | "merge-gate: open follow-ups from \(.f[0:80]):", (.fu[] | "  \(.)"))' <<<"$comments" >&2 ||
+	die 6 "jq couldn't read PR $pr's escalations"
 cmd=(gh pr merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then
 	echo "${cmd[*]}"

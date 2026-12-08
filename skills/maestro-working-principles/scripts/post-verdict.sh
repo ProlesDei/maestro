@@ -9,12 +9,17 @@
 #   Kickback: QA fail at <sha>     Escalation: QA at <sha>
 #   Rereview: QA at <sha>          Rereview: pass at <sha>
 #   Rereview: <n> blockers at <sha>
+# An Escalation's second line is "Reason: round-cap|gate-starved|owner|other",
+# round-cap with, and only with, a first line "Escalation: review at <sha>:
+# round cap", and a round-cap note lists the blockers still standing
+# under "Follow-ups:", as the build rules (references/build.md) say.
 # The PR's head must be <head-sha>. --head-moved posts anyway after a
 # later push, for a note the skill says to post at the sha it checked.
 # Exit 0: posted, the comment id on stdout; 1: refused and nothing
-# posted: the first line has no such form, names another sha, or the PR's
-# head isn't <head-sha>; 2: usage; 6: gh couldn't read the PR or post the
-# comment, so read the PR's comments before trying again; 7: origin isn't
+# posted: the first line has no such form, names another sha, an
+# Escalation breaks the rule above, or the PR's head isn't <head-sha>;
+# 2: usage; 6: gh couldn't read the PR or post the comment, so read the
+# PR's comments before trying again; 7: origin isn't
 # on GitHub or gh is missing (on-github.sh), so post the note by hand.
 # Each but 0 and 2 gives its reason in one stderr line.
 set -euo pipefail
@@ -33,6 +38,22 @@ first=${first%$'\r'}
 re='^(Review: GO|Kickback: [0-9]+ blockers?|Kickback: QA fail|Escalation: review|Escalation: QA|QA: pass|Rereview: QA|Rereview: pass|Rereview: [0-9]+ blockers?) at ([0-9a-f]{40})([^[:alnum:]]|$)'
 [[ $first =~ $re ]] || die 1 "first line isn't a bare verdict naming a full sha: ${first:0:80}"
 [[ ${BASH_REMATCH[2]} == "$head" ]] || die 1 "first line names ${BASH_REMATCH[2]}, not $head"
+if [[ ${BASH_REMATCH[1]} == Escalation:* ]]; then
+	reason=$(sed -n 2p "$tmp")
+	reason=${reason%$'\r'}
+	re='^Reason: (round-cap|gate-starved|owner|other)[[:blank:]]*$'
+	[[ $reason =~ $re ]] || die 1 "an Escalation's second line must be \"Reason: round-cap|gate-starved|owner|other\", not: ${reason:0:60}"
+	reason=${BASH_REMATCH[1]} cap=no is=no
+	[[ $first != "Escalation: review at $head: round cap"* ]] || cap=yes
+	[[ $reason != round-cap ]] || is=yes
+	[[ $cap == "$is" ]] ||
+		die 1 "Reason: round-cap goes with, and only with, a first line \"Escalation: review at <sha>: round cap\""
+	if [[ $reason == round-cap ]]; then
+		fu=$(tr -d '\r' <"$tmp" | awk '/^[[:blank:]]*Follow-ups:/ { f = 1; sub(/^[[:blank:]]*Follow-ups:[[:blank:]]*/, ""); if ($0 != "") print; next }
+			f && /^[[:blank:]]*- / { print; next } f { exit }' | grep -viE '^[[:blank:]]*(- )?none[[:blank:].]*$' || true)
+		[[ -n $fu ]] || die 1 "Reason: round-cap needs \"Follow-ups:\" then each standing blocker, one \"- F<n> [blocker] ... Invariant: ... Sweep: ...\" line each"
+	fi
+fi
 now=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) || die 6 "gh couldn't read PR $pr"
 [[ $now =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
 [[ $now == "$head" || -n $moved ]] || die 1 "PR $pr's head is $now, not $head"

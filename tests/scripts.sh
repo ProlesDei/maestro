@@ -176,6 +176,14 @@ keys "a re-plan after a round cap gets a full review" verify_only=no mode=increm
 keys "a round cap after a re-plan is verify-only again" verify_only=yes -- \
 	"Kickback: 1 blockers at $base" "Escalation: review at $base: round cap" "Answer: re-plan: x" "Escalation: review at $base: round cap"
 cap=("Kickback: 1 blockers at $base" "Escalation: review at $base: round cap")
+capr=("Kickback: 1 blockers at $base" "Escalation: review at $base: round cap"$'\nReason: round-cap\nFollow-ups:\n- F1 [blocker] a.txt:1 (f): x')
+keys "a round cap with Reason: counts as the old form does" rounds_left=1 verify_only=yes rounds=2 -- "${capr[@]}"
+if [ ! -s "$s/err" ]; then ok "review-prep: no warning for a round cap with Reason:"; else bad "review-prep: no warning for a round cap with Reason:"; fi
+keys "an old round cap with no Reason: counts as before" rounds_left=1 verify_only=yes rounds=2 -- "${cap[@]}" "Escalation: QA at $base: merge"
+if grep -qx "review-prep: warning: 2 old Escalation(s) without Reason: treated as other; rounds count as before" "$s/err"; then
+	ok "review-prep: warns of each old Escalation without Reason:"
+else bad "review-prep: warns of each old Escalation without Reason:"; fi
+keys "a sha-less Kickback after a round cap with Reason: counts again" rounds_left=0 -- "Kickback: x" "${capr[1]}" "Kickback: y"
 keys "a Rereview with blockers keeps verify-only" verify_only=yes -- "${cap[@]}" "Rereview: 1 blockers at $base"
 keys "a Review: NO-GO or bare NO-GO keeps verify-only" verify_only=yes -- "${cap[@]}" "Review: NO-GO at $base" "NO-GO at $base"
 keys "a Rereview: pass ends the round cap" verify_only=no mode=incremental -- "${cap[@]}" "Rereview: pass at $base (PR u), gated on $base"
