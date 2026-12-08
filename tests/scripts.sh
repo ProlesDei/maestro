@@ -283,6 +283,59 @@ for bad_arg in "verdict=GO because it looks fine" "verdict=pass" "route=Fixes th
 	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses ${bad_arg%%=*} '${bad_arg#*=}'"; else bad "stat: refuses $bad_arg"; fi
 done
 
+# stat.sh's optional fields: null when left out, args over env.
+new_keys='["blockers_carried","blockers_new","phase_seconds","subagents","tokens","tool_calls"]'
+if jq -e --argjson k "$new_keys" '. as $r | $k | all(. as $x | $r | has($x) and .[$x] == null)' <(sed -n 1p "$stats") >/dev/null; then
+	ok "stat: the old call form writes each new field as null"
+else bad "stat: the old call form writes each new field as null"; fi
+: >"$stats"
+if (cd "$s/st" && MAESTRO_TOKENS=900 MAESTRO_TOOL_CALLS=12 bash "$st" review C/prep.txt verdict=NO-GO tier=1 route=none effort=high blockers=3 \
+	blockers_new=1 blockers_carried=2 tool_calls=40 subagents=2 phases=passes:600,prep:30,post:9) >"$s/out" 2>"$s/err" &&
+	jq -e '.tokens == 900 and .tool_calls == 40 and .subagents == 2 and .blockers_new == 1 and .blockers_carried == 2
+		and .phase_seconds == {prep: 30, passes: 600, gates: null, post: 9}' "$stats" >/dev/null; then
+	ok "stat: writes tokens, tool_calls, subagents, phases and new and carried blockers, args over env"
+else bad "stat: writes the new fields"; fi
+if (cd "$s/st" && MAESTRO_TOKENS=lots bash "$st" qa C/prep.txt verdict=pass tier=none route=qa effort=medium blockers=0) >"$s/out" 2>"$s/err" &&
+	grep -q 'ignoring a tokens' "$s/err" && tail -n 1 "$stats" | jq -e '.tokens == null and .phase_seconds == null' >/dev/null; then
+	ok "stat: a bad count in the env warns and writes null"
+else bad "stat: a bad count in the env warns and writes null"; fi
+for bad_arg in "tokens=1k" "blockers_new=-1" "phases=prep:30,prep:31" "phases=build:5" "phases=prep=30"; do
+	sr review C/prep.txt verdict=GO tier=1 route=none effort=high blockers=0 "$bad_arg"
+	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses $bad_arg"; else bad "stat: refuses $bad_arg"; fi
+done
+
+# stats-summary.sh: per PR and per tier from old and new rows; writes nothing.
+sum=$repo/skills/maestro-working-principles/scripts/stats-summary.sh
+cat >"$s/sum.jsonl" <<'END_ROWS'
+{"ts":"2026-12-01T00:00:00Z","role":"review","pr":5,"head":"a","tier":1,"mode":"full","route":"none","rounds":1,"rounds_left":3,"blockers":2,"blockers_seen":0,"tags":[],"verdict":"NO-GO","wall_seconds":1200,"effort":"high"}
+not json
+{"ts":"2026-12-02T00:00:00Z","role":"review","pr":5,"head":"b","tier":1,"mode":"incremental","route":"none","rounds":2,"rounds_left":2,"blockers":3,"blockers_seen":2,"tags":[],"verdict":"NO-GO","wall_seconds":900,"effort":"high","blockers_new":1,"blockers_carried":2,"tokens":null,"tool_calls":40,"subagents":2,"phase_seconds":{"prep":30,"passes":600,"gates":200,"post":70}}
+{"ts":"2026-12-03T00:00:00Z","role":"review","pr":5,"head":"c","tier":1,"mode":"incremental","route":"none","rounds":3,"rounds_left":1,"blockers":0,"blockers_seen":5,"tags":[],"verdict":"GO","wall_seconds":600,"effort":"high","blockers_new":0,"blockers_carried":0,"tokens":5000,"tool_calls":null,"subagents":null,"phase_seconds":null}
+{"ts":"2026-12-03T01:00:00Z","role":"qa","pr":5,"head":"c","tier":1,"mode":"full","route":"none","rounds":3,"rounds_left":1,"blockers":0,"blockers_seen":5,"tags":[],"verdict":"pass","wall_seconds":800,"effort":"high"}
+{"ts":"2026-12-04T00:00:00Z","role":"review","pr":6,"head":"d","tier":null,"mode":"full","route":"none","rounds":1,"rounds_left":3,"blockers":0,"blockers_seen":0,"tags":[],"verdict":"GO","wall_seconds":300,"effort":"medium"}
+END_ROWS
+cp "$s/sum.jsonl" "$s/sum.before"
+tab=$(printf '\t')
+if bash "$sum" "$s/sum.jsonl" >"$s/out" 2>"$s/err" && cmp -s "$s/sum.jsonl" "$s/sum.before" &&
+	grep -qx "stats: $s/sum.jsonl, 5 rows, 1 skipped" "$s/out" &&
+	grep -qx "5${tab}1${tab}3${tab}3${tab}2700${tab}800${tab}5000${tab}1${tab}2${tab}33%" "$s/out" &&
+	grep -qx "6${tab}none${tab}1${tab}1${tab}300${tab}n/a${tab}n/a${tab}n/a${tab}n/a${tab}n/a" "$s/out" &&
+	grep -qx "1${tab}1${tab}0%${tab}3${tab}900${tab}30${tab}600${tab}200${tab}70${tab}5000${tab}1${tab}2${tab}33%" "$s/out" &&
+	grep -qx 'round 2+ new-blocker share: 33% (1/3) vs baseline 56%' "$s/out"; then
+	ok "stats-summary: per PR and per tier over old rows, a null token and a bad line; writes nothing"
+else bad "stats-summary: per PR and per tier over old rows, a null token and a bad line; writes nothing"; fi
+: >"$s/empty.jsonl"
+if bash "$sum" "$s/empty.jsonl" >"$s/out" 2>"$s/err" && grep -q ', 0 rows, 0 skipped$' "$s/out" &&
+	grep -qx 'round 2+ new-blocker share: n/a (0/0) vs baseline 56%' "$s/out"; then
+	ok "stats-summary: an empty file prints n/a"
+else bad "stats-summary: an empty file prints n/a"; fi
+(cd "$s/st" && bash "$sum") >"$s/out" 2>"$s/err"
+if [ $? = 0 ] && grep -q "^stats: .*/maestro/stats.jsonl, 2 rows, 0 skipped$" "$s/out"; then
+	ok "stats-summary: finds stats.jsonl as stat.sh does"
+else bad "stats-summary: finds stats.jsonl as stat.sh does"; fi
+bash "$sum" "$s/nofile" >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && grep -q 'no file' "$s/err"; then ok "stats-summary: exit 1 with no file"; else bad "stats-summary: exit 1 with no file"; fi
+
 # sandbox-guard.sh: a run reaches no declared production data.
 sg=$repo/skills/maestro-working-principles/scripts/sandbox-guard.sh
 git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/plink"
