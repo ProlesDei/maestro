@@ -16,7 +16,11 @@
 #   - QA's latest verdict (a QA: pass or a Kickback: QA fail) is
 #     `QA: pass at <head>`, unless --spec;
 #   - no Kickback:, Escalation: or Rereview: but a Rereview: pass at
-#     <head> came after either.
+#     <head>, and no failure-looking first line (QA: FAIL, NO-GO, ...)
+#     naming <head>, a prefix of it or no sha, came after either.
+# It reads each first line without case or leading markdown (#, >, *, _,
+# backticks). A pass-looking first line in no form post-verdict.sh posts
+# never counts: it's skipped with an "off-format verdict ignored" line.
 # <head> is the PR's headRefOid now. Then it runs
 #   gh pr merge <pr> --merge --delete-branch --match-head-commit <head>
 # and --dry-run prints that command instead. Before either, it prints on
@@ -57,7 +61,7 @@ why=$(jq -r --arg main "$main" '[
 me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
 comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 6 "gh couldn't read PR $pr's comments"
 firsts=$(jq -r --arg me "$me" \
-	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")' <<<"$comments") ||
+	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; "")' <<<"$comments") ||
 	die 6 "gh couldn't read PR $pr's comments"
 # sha_after <line> <text>: the full sha right after the first <text>.
 sha_after() {
@@ -65,37 +69,53 @@ sha_after() {
 	[[ ${1#*"$2"} =~ ^([0-9a-f]{40})([^[:alnum:]]|$) ]] && echo "${BASH_REMATCH[1]}"
 	return 0
 }
+# fail: a failure-looking first line. pass: the pass forms post-verdict.sh
+# posts. pass_like: any other line that reads as a pass.
+fail='^((qa|review|rereview|code review)[[:space:]]*:?[[:space:]]*)?(fail|fails|failed|failure|no-go|nogo|no go|kickback|rejected|changes requested|[0-9]+ blockers?)([^[:alnum:]]|$)'
+pass='^(review: go|qa: pass|rereview: pass) at [0-9a-f]{40}([^[:alnum:]]|$)'
+pass_like='^((qa|review|rereview|code review)[^[:alnum:]]*)?(pass|passes|passed|go|lgtm|approved?|ship it)([^[:alnum:]-]|$)'
+sha='(^|[^[:alnum:]])([0-9a-f]{7,40})([^[:alnum:]]|$)'
 n=0 rv='' rv_n=0 qa='' qa_n=0 stop='' stop_n=0
 while IFS= read -r l; do
 	n=$((n + 1))
-	case $l in
-	"QA: pass"* | "Kickback: QA fail"*) qa=$l qa_n=$n ;;
-	"Review:"* | "Kickback:"* | "Rereview: pass"* | "Rereview: "[0-9]*) rv=$l rv_n=$n ;;
+	v=$(tr '[:upper:]' '[:lower:]' <<<"$l")
+	if [[ $v =~ $fail ]]; then
+		if [[ $v =~ $sha ]]; then [[ $head != "${BASH_REMATCH[2]}"* ]] || stop=$l stop_n=$n; else stop=$l stop_n=$n; fi
+	elif [[ ! $v =~ $pass && $v =~ $pass_like ]]; then
+		echo "merge-gate: off-format verdict ignored: ${l:0:80}; repost with post-verdict.sh" >&2
+		continue
+	fi
+	case $v in
+	"qa: pass"* | "kickback: qa fail"*) qa=$v qa_n=$n ;;
+	"review:"* | "kickback:"* | "rereview: pass"* | "rereview: "[0-9]*) rv=$v rv_n=$n ;;
 	esac
-	case $l in
-	"Rereview: pass"*) ;;
-	"Kickback:"* | "Escalation:"* | "Rereview:"*)
-		[[ $(sha_after "$l" " at ") != "$head" ]] || stop=$l stop_n=$n
+	case $v in
+	"rereview: pass"*) ;;
+	"kickback:"* | "escalation:"* | "rereview:"*)
+		[[ $(sha_after "$v" " at ") != "$head" ]] || stop=$l stop_n=$n
 		;;
 	esac
 done <<<"$firsts"
-[[ $(sha_after "$rv" "Review: GO at ") == "$head" || $(sha_after "$rv" "Rereview: pass at ") == "$head" ]] ||
+# A stop counts unless review's latest verdict and QA's (review's alone
+# with --spec) both came after it, as the latest verdict of each kind is
+# the one that counts: a failure is undone only by a newer pass.
+((stop_n == 0 || (stop_n < rv_n && (spec || stop_n < qa_n)))) ||
+	die 1 "a later note at head $head stops the merge: ${stop:0:80}"
+[[ $(sha_after "$rv" "review: go at ") == "$head" || $(sha_after "$rv" "rereview: pass at ") == "$head" ]] ||
 	die 1 "no review GO at head $head; review's latest verdict: ${rv:-none}"
 if [[ -n $spec ]]; then
 	re='\), tier 0(,|$)'
 	[[ $rv =~ $re ]] || die 1 "--spec needs review's GO at tier 0: ${rv:0:80}"
 else
-	[[ $(sha_after "$qa" "QA: pass at ") == "$head" ]] ||
+	[[ $(sha_after "$qa" "qa: pass at ") == "$head" ]] ||
 		die 1 "no QA pass at head $head; QA's latest verdict: ${qa:-none}"
 fi
-((stop_n < rv_n)) && { [[ -n $spec ]] || ((stop_n < qa_n)); } ||
-	die 1 "a later note at head $head stops the merge: ${stop:0:80}"
 # Each review or QA Escalation: an old one with no Reason: line warns;
 # the latest one that lists Follow-ups prints them for whoever merges.
 jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me))
 	| .body | split("\n") | map(sub("\r$"; ""))
-	| (map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")) as $f
-	| select($f | test("^Escalation: (review|QA) at "))
+	| (map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; "")) as $f
+	| select($f | test("^Escalation: (review|QA) at "; "i"))
 	| ([to_entries[] | select(.value | test("^\\s*Follow-ups:")) | .key] | .[0]) as $i
 	| {f: $f, old: (any(.[]; test("^Reason: ")) | not),
 		fu: (if $i == null then [] else [.[$i] | sub("^\\s*Follow-ups:\\s*"; "") | select(test("\\S"))]

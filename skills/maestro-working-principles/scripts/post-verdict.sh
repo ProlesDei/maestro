@@ -21,7 +21,9 @@
 # 2: usage; 6: gh couldn't read the PR or post the comment, so read the
 # PR's comments before trying again; 7: origin isn't
 # on GitHub or gh is missing (on-github.sh), so post the note by hand.
-# Each but 0 and 2 gives its reason in one stderr line.
+# Each but 0 and 2 gives its reason in one stderr line. After a post, in
+# a git repo whose maestro/stats.jsonl has no row for <pr> at <head-sha>,
+# it warns on stderr that stat.sh didn't log the run; the exit stays 0.
 set -euo pipefail
 die() { echo "post-verdict: $2" >&2; exit "$1"; }
 moved=
@@ -59,4 +61,8 @@ now=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) || die 6 "gh couldn't
 [[ $now == "$head" || -n $moved ]] || die 1 "PR $pr's head is $now, not $head"
 id=$(gh api "repos/{owner}/{repo}/issues/$pr/comments" -F "body=@$tmp" --jq .id) || die 6 "gh couldn't post on PR $pr"
 [[ $id =~ ^[0-9]+$ ]] || die 6 "post on PR $pr gave no comment id: ${id:0:80}"
+if common=$(git rev-parse --git-common-dir 2>/dev/null); then
+	grep -qF "\"pr\":$((10#$pr)),\"head\":\"$head\"" "$common/maestro/stats.jsonl" 2>/dev/null ||
+		echo "post-verdict: no stats row for $pr@${head:0:12}; run stat.sh" >&2
+fi
 echo "$id"

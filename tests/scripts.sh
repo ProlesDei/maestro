@@ -21,6 +21,7 @@ git init -q "$s/g"
 gd=$s/g/.git/maestro/gate
 g() { (cd "$s/g" && bash "$gate" "$@") >"$s/out" 2>"$s/err"; }
 last() { [ "$(tail -n 1 "$s/err")" = "$1" ]; }
+nq() { set -- "$gd"/q-*; if [ -L "$1" ]; then echo $#; else echo 0; fi; }
 
 g -- sh -c 'echo hi; echo oops >&2; exit 3'
 if [ $? = 3 ] && grep -qx hi "$s/out" && grep -qx oops "$s/out" && grep -qE '^gate: slot 1/[1-4] waited [0-9]+s$' "$s/err" &&
@@ -57,10 +58,62 @@ if MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=5 g -- true && last "gate: pass" && [ 
 else bad "gate: takes a dead holder's slot"; fi
 ln -s "$$" "$gd/slot-1"
 MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=1 g -- sh -c 'echo RAN'
-if [ $? = 75 ] && ! grep -q RAN "$s/out" && grep -qE '^gate: no-slot waited [0-9]+s$' "$s/err" && [ "$(readlink "$gd/slot-1")" = "$$" ]; then
-	ok "gate: gives up on a live holder's slot and leaves it"
-else bad "gate: gives up on a live holder's slot and leaves it"; fi
+if [ $? = 75 ] && ! grep -q RAN "$s/out" && grep -qE '^gate: no-slot waited [0-9]+s$' "$s/err" && [ "$(readlink "$gd/slot-1")" = "$$" ] &&
+	[ "$(nq)" = 0 ]; then
+	ok "gate: an explicit MAESTRO_GATE_WAIT gives up with 75, leaves the live slot and its own place"
+else bad "gate: an explicit MAESTRO_GATE_WAIT gives up with 75, leaves the live slot and its own place"; fi
 rm -f "$gd/slot-1"
+
+# A dead waiter's place is freed; with no MAESTRO_GATE_WAIT a run outlasts
+# a live holder, printing its place, and takes the slot once it dies.
+sh -c 'exit 0' &
+dead=$!
+wait "$dead"
+ln -s "$dead" "$gd/q-0000000001"
+ln -s "$dead" "$gd/slot-1"
+if MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_WAIT=5 g -- true && last "gate: pass" && [ ! -L "$gd/slot-1" ] && [ "$(nq)" = 0 ]; then
+	ok "gate: frees a dead holder's slot and a dead waiter's place"
+else bad "gate: frees a dead holder's slot and a dead waiter's place"; fi
+sleep 3 &
+h=$!
+ln -s "$h" "$gd/slot-1"
+MAESTRO_GATE_SLOTS=1 MAESTRO_GATE_PROGRESS=1 g -- true
+if [ $? = 0 ] && last "gate: pass" && grep -qE '^gate: queued 1/1, holder [0-9]+s, waited [0-9]+s$' "$s/err" &&
+	[ "$(grep -c '^gate: queued' "$s/err")" -ge 2 ]; then
+	ok "gate: with no cap, waits out a live holder and prints its place"
+else bad "gate: with no cap, waits out a live holder and prints its place"; fi
+wait "$h"
+
+# Three runs, one slot: they run in the order they queued, none gives up.
+# The first holds the slot until the other two are queued.
+rm -f "$s/order" "$s/go"
+until1() { local i=0; until eval "$1"; do i=$((i + 1)); [ "$i" -lt 100 ] || return 1; sleep 0.1; done; }
+queued() { [ "$(nq)" = "$1" ]; }
+hold='echo 1 >>"$1"; i=0; until [ -e "$2" ] || [ $i -ge 100 ]; do i=$((i + 1)); sleep 0.1; done'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c "$hold" _ "$s/order" "$s/go") >"$s/1.out" 2>"$s/1.err" &
+p1=$!
+until1 '[ -L "$gd/slot-1" ]'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c 'echo 2 >>"$1"' _ "$s/order") >"$s/2.out" 2>"$s/2.err" &
+p2=$!
+until1 'queued 1'
+(cd "$s/g" && MAESTRO_GATE_SLOTS=1 bash "$gate" -- sh -c 'echo 3 >>"$1"' _ "$s/order") >"$s/3.out" 2>"$s/3.err" &
+p3=$!
+until1 'queued 2'
+touch "$s/go"
+wait "$p1"; r1=$?
+wait "$p2"; r2=$?
+wait "$p3"; r3=$?
+cat "$s"/[123].out "$s"/[123].err >"$s/out"
+if [ "$r1$r2$r3" = 000 ] && [ "$(tr -d '\n' <"$s/order")" = 123 ] && ! grep -q no-slot "$s/out" && grep -q '^gate: queued 2/2' "$s/3.err"; then
+	ok "gate: three runs on one slot finish in the order they queued"
+else bad "gate: three runs on one slot finish in the order they queued (order: $(tr '\n' ' ' <"$s/order"))"; fi
+
+# Every skill file that sends a gate through gate.sh says exit 75 is no verdict.
+miss=$(grep -rlE '(^|[^-])gate\.sh' "$repo/skills" --include='*.md' | while IFS= read -r f; do
+	grep -q 'exit 75) is not a verdict' "$f" || echo "$f"
+done)
+if [ -z "$miss" ]; then ok "gate: every skill file naming gate.sh says exit 75 is not a verdict"
+else echo "$miss" >"$s/err"; bad "gate: every skill file naming gate.sh says exit 75 is not a verdict"; fi
 
 # load-timeout: a signature or exit 124, only above twice the cpus.
 printf '# load signatures\n\ncode_graph\n' >"$gd/load-signatures"
@@ -291,6 +344,59 @@ for bad_arg in "verdict=GO because it looks fine" "verdict=pass" "route=Fixes th
 	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses ${bad_arg%%=*} '${bad_arg#*=}'"; else bad "stat: refuses $bad_arg"; fi
 done
 
+# stat.sh's optional fields: null when left out, args over env.
+new_keys='["blockers_carried","blockers_new","phase_seconds","subagents","tokens","tool_calls"]'
+if jq -e --argjson k "$new_keys" '. as $r | $k | all(. as $x | $r | has($x) and .[$x] == null)' <(sed -n 1p "$stats") >/dev/null; then
+	ok "stat: the old call form writes each new field as null"
+else bad "stat: the old call form writes each new field as null"; fi
+: >"$stats"
+if (cd "$s/st" && MAESTRO_TOKENS=900 MAESTRO_TOOL_CALLS=12 bash "$st" review C/prep.txt verdict=NO-GO tier=1 route=none effort=high blockers=3 \
+	blockers_new=1 blockers_carried=2 tool_calls=40 subagents=2 phases=passes:600,prep:30,post:9) >"$s/out" 2>"$s/err" &&
+	jq -e '.tokens == 900 and .tool_calls == 40 and .subagents == 2 and .blockers_new == 1 and .blockers_carried == 2
+		and .phase_seconds == {prep: 30, passes: 600, gates: null, post: 9}' "$stats" >/dev/null; then
+	ok "stat: writes tokens, tool_calls, subagents, phases and new and carried blockers, args over env"
+else bad "stat: writes the new fields"; fi
+if (cd "$s/st" && MAESTRO_TOKENS=lots bash "$st" qa C/prep.txt verdict=pass tier=none route=qa effort=medium blockers=0) >"$s/out" 2>"$s/err" &&
+	grep -q 'ignoring a tokens' "$s/err" && tail -n 1 "$stats" | jq -e '.tokens == null and .phase_seconds == null' >/dev/null; then
+	ok "stat: a bad count in the env warns and writes null"
+else bad "stat: a bad count in the env warns and writes null"; fi
+for bad_arg in "tokens=1k" "blockers_new=-1" "phases=prep:30,prep:31" "phases=build:5" "phases=prep=30"; do
+	sr review C/prep.txt verdict=GO tier=1 route=none effort=high blockers=0 "$bad_arg"
+	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses $bad_arg"; else bad "stat: refuses $bad_arg"; fi
+done
+
+# stats-summary.sh: per PR and per tier from old and new rows; writes nothing.
+sum=$repo/skills/maestro-working-principles/scripts/stats-summary.sh
+cat >"$s/sum.jsonl" <<'END_ROWS'
+{"ts":"2026-12-01T00:00:00Z","role":"review","pr":5,"head":"a","tier":1,"mode":"full","route":"none","rounds":1,"rounds_left":3,"blockers":2,"blockers_seen":0,"tags":[],"verdict":"NO-GO","wall_seconds":1200,"effort":"high"}
+not json
+{"ts":"2026-12-02T00:00:00Z","role":"review","pr":5,"head":"b","tier":1,"mode":"incremental","route":"none","rounds":2,"rounds_left":2,"blockers":3,"blockers_seen":2,"tags":[],"verdict":"NO-GO","wall_seconds":900,"effort":"high","blockers_new":1,"blockers_carried":2,"tokens":null,"tool_calls":40,"subagents":2,"phase_seconds":{"prep":30,"passes":600,"gates":200,"post":70}}
+{"ts":"2026-12-03T00:00:00Z","role":"review","pr":5,"head":"c","tier":1,"mode":"incremental","route":"none","rounds":3,"rounds_left":1,"blockers":0,"blockers_seen":5,"tags":[],"verdict":"GO","wall_seconds":600,"effort":"high","blockers_new":0,"blockers_carried":0,"tokens":5000,"tool_calls":null,"subagents":null,"phase_seconds":null}
+{"ts":"2026-12-03T01:00:00Z","role":"qa","pr":5,"head":"c","tier":1,"mode":"full","route":"none","rounds":3,"rounds_left":1,"blockers":0,"blockers_seen":5,"tags":[],"verdict":"pass","wall_seconds":800,"effort":"high"}
+{"ts":"2026-12-04T00:00:00Z","role":"review","pr":6,"head":"d","tier":null,"mode":"full","route":"none","rounds":1,"rounds_left":3,"blockers":0,"blockers_seen":0,"tags":[],"verdict":"GO","wall_seconds":300,"effort":"medium"}
+END_ROWS
+cp "$s/sum.jsonl" "$s/sum.before"
+tab=$(printf '\t')
+if bash "$sum" "$s/sum.jsonl" >"$s/out" 2>"$s/err" && cmp -s "$s/sum.jsonl" "$s/sum.before" &&
+	grep -qx "stats: $s/sum.jsonl, 5 rows, 1 skipped" "$s/out" &&
+	grep -qx "5${tab}1${tab}3${tab}3${tab}2700${tab}800${tab}5000${tab}1${tab}2${tab}33%" "$s/out" &&
+	grep -qx "6${tab}none${tab}1${tab}1${tab}300${tab}n/a${tab}n/a${tab}n/a${tab}n/a${tab}n/a" "$s/out" &&
+	grep -qx "1${tab}1${tab}0%${tab}3${tab}900${tab}30${tab}600${tab}200${tab}70${tab}5000${tab}1${tab}2${tab}33%" "$s/out" &&
+	grep -qx 'round 2+ new-blocker share: 33% (1/3) vs baseline 56%' "$s/out"; then
+	ok "stats-summary: per PR and per tier over old rows, a null token and a bad line; writes nothing"
+else bad "stats-summary: per PR and per tier over old rows, a null token and a bad line; writes nothing"; fi
+: >"$s/empty.jsonl"
+if bash "$sum" "$s/empty.jsonl" >"$s/out" 2>"$s/err" && grep -q ', 0 rows, 0 skipped$' "$s/out" &&
+	grep -qx 'round 2+ new-blocker share: n/a (0/0) vs baseline 56%' "$s/out"; then
+	ok "stats-summary: an empty file prints n/a"
+else bad "stats-summary: an empty file prints n/a"; fi
+(cd "$s/st" && bash "$sum") >"$s/out" 2>"$s/err"
+if [ $? = 0 ] && grep -q "^stats: .*/maestro/stats.jsonl, 2 rows, 0 skipped$" "$s/out"; then
+	ok "stats-summary: finds stats.jsonl as stat.sh does"
+else bad "stats-summary: finds stats.jsonl as stat.sh does"; fi
+bash "$sum" "$s/nofile" >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && grep -q 'no file' "$s/err"; then ok "stats-summary: exit 1 with no file"; else bad "stats-summary: exit 1 with no file"; fi
+
 # sandbox-guard.sh: a run reaches no declared production data.
 sg=$repo/skills/maestro-working-principles/scripts/sandbox-guard.sh
 git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/plink"
@@ -333,6 +439,57 @@ sgr bash "$sg" --
 if [ $? = 2 ]; then ok "sandbox-guard: usage needs a command after --"; else bad "sandbox-guard: usage needs a command after --"; fi
 rmdir "$tmpd"
 
+# qa-gate.sh: QA starts only on review's GO at the head, unless it is the
+# final round or the agent notes allow parallel QA, and never on a head
+# review rejected, in any verdict form.
+qg=$repo/skills/maestro-qa-lead/scripts/qa-gate.sh
+mkdir -p "$s/qbin" "$s/qfx"
+cat >"$s/qbin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+"api user") echo me ;;
+"pr view") echo "$QHEAD" ;;
+"api --paginate") cat "$QFX/comments.json" ;;
+*) echo "gh stand-in: $*" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$s/qbin/gh"
+git init -q "$s/q" && git -C "$s/q" commit -q --allow-empty -m init
+qh=1111111111111111111111111111111111111111 qo=2222222222222222222222222222222222222222
+qgate() { # qgate <name> <exit> <want line start> <final_round> <comment body>...
+	local name=$1 code=$2 line=$3 fin=$4 rc
+	shift 4
+	jq -n '[$ARGS.positional[] | {author_association: "MEMBER", user: {login: "x"}, body: .}]' --args "$@" >"$s/qfx/comments.json"
+	(cd "$s/q" && PATH=$s/qbin:$PATH QFX=$s/qfx QHEAD=$qh bash "$qg" 1 "$qh" "$fin") >"$s/out" 2>"$s/err"
+	rc=$?
+	if [ "$rc" = "$code" ] && [ "$(wc -l <"$s/out")" -eq 1 ] && [[ $(cat "$s/out") == "$line"* ]] && [ ! -s "$s/err" ]; then
+		ok "qa-gate: $name"
+	else bad "qa-gate: $name (exit $rc, want $code)"; fi
+}
+rej="qa_start=rejected: QA not needed: review rejected $qh: "
+qgate "Kickback at the head is rejected" 1 "${rej}Kickback: 2 blockers" no "Kickback: 2 blockers at $qh"
+qgate "Review: NO-GO at the head is rejected" 1 "${rej}Review: NO-GO" no "Review: NO-GO at $qh"
+qgate "a bare NO-GO at the head is rejected" 1 "${rej}NO-GO** at" no "**NO-GO** at $qh"
+qgate "Review: blockers at the head is rejected" 1 "${rej}Review: blockers" no "Review: blockers at $qh"
+qgate "Rereview: <n> blockers at the head is rejected" 1 "${rej}Rereview: 1 blockers" no "Rereview: 1 blockers at $qh"
+qgate "Escalation at the head is rejected" 1 "${rej}Escalation: review" no "Escalation: review at $qh: round cap"
+qgate "a rejection stops QA on the final round too" 1 "$rej" yes "Kickback: 1 blocker at $qh"
+qgate "review's GO at the head is go" 0 "qa_start=go: Review: GO at $qh" no "Kickback: 1 blocker at $qo" "Review: GO at $qh (PR u), tier 0, gated on $qo"
+qgate "no verdict yet is wait" 3 "qa_start=wait: " no
+qgate "QA's own fail at the head is no review verdict" 3 "qa_start=wait: " no "Kickback: QA fail at $qh (PR u), tier 1, on main at $qo"
+qgate "a Kickback at an old sha doesn't block a new head" 3 "qa_start=wait: " no "Kickback: 2 blockers at $qo" "**NO-GO** at $qo"
+qgate "the final round is final" 0 "qa_start=final: " yes "Kickback: 2 blockers at $qo"
+echo '- `Parallel QA: yes`' >"$s/q/AGENTS.md"
+qgate "the notes' Parallel QA: yes is parallel" 0 "qa_start=parallel: " no "Kickback: 2 blockers at $qo"
+qgate "the notes can't start QA on a rejected head" 1 "$rej" no "Kickback: 2 blockers at $qh"
+echo 'Parallel QA: no' >"$s/q/AGENTS.md"
+qgate "the notes' Parallel QA: no still waits" 3 "qa_start=wait: " no
+rm "$s/q/AGENTS.md"
+(cd "$s/q" && PATH=$s/qbin:$PATH QFX=$s/qfx QHEAD=$qo bash "$qg" 1 "$qh" no) >"$s/out" 2>"$s/err"
+if [ $? = 4 ] && grep -qx "qa_start=moved: head moved off $qh to $qo" "$s/out"; then ok "qa-gate: a moved head is moved"; else bad "qa-gate: a moved head is moved"; fi
+(cd "$s/q" && PATH=$s/qbin:$PATH bash "$qg" 1 "$qh" maybe) >"$s/out" 2>"$s/err"
+if [ $? = 2 ]; then ok "qa-gate: final_round must be yes or no"; else bad "qa-gate: final_round must be yes or no"; fi
+
 # Off GitHub: each script that needs gh exits 7 up front with one line,
 # calling gh for nothing but a login check.
 og=$repo/skills/maestro-working-principles/scripts/on-github.sh
@@ -364,6 +521,7 @@ offgh maestro-designer/scripts/design-pr.sh T-1 "$s/run" --title "Design: form"
 offgh maestro-qa-lead/scripts/merge-gate.sh 1
 offgh maestro-qa-lead/scripts/merge-reviewed.sh 1 "$sha" main "$sha"
 offgh maestro-qa-lead/scripts/wait-review.sh 1 "$sha"
+offgh maestro-qa-lead/scripts/qa-gate.sh 1 "$sha" no
 offgh maestro-software-engineer/scripts/plan-ready.sh plan.md
 offgh maestro-software-engineer/scripts/pr-body-lint.sh 1
 offgh maestro-working-principles/scripts/post-verdict.sh 1 "$sha" "$s/note"

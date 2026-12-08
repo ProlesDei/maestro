@@ -104,6 +104,27 @@ pr "$H" && echo "$go" >"$s/note" && touch "$s/gh/down"
 if run bash "$post" 7 "$H" "$s/note"; [ $? = 6 ] && ! posted; then ok "post: exit 6 when gh can't read"; else bad "post: gh down"; fi
 if run bash "$post" 7 "$H"; [ $? = 2 ]; then ok "post: usage"; else bad "post: usage"; fi
 
+# The stats row check only warns: no row, a row, no git repo.
+warn="post-verdict: no stats row for 7@${H:0:12}; run stat.sh"
+pr "$H" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note" && posted && [ "$(cat "$s/err")" = "$warn" ]; then
+	ok "post: warns, exit 0, with no stats row for the PR and head"
+else bad "post: warns with no stats row"; fi
+printf '%s\n' pr=7 "H=$H" mode=full "S=$(date +%s)" >"$s/prep.txt"
+(cd "$s/t" && bash "$repo/skills/maestro-working-principles/scripts/stat.sh" review "$s/prep.txt" verdict=GO tier=1 route=none effort=high blockers=0) >/dev/null
+pr "$H" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note" && posted && [ ! -s "$s/err" ]; then
+	ok "post: no warning once stat.sh logged the PR and head"
+else bad "post: no warning once stat.sh logged"; fi
+pr "$H2" && echo "$go" >"$s/note"
+if run bash "$post" 7 "$H" "$s/note"; [ $? = 1 ] && ! posted && ! grep -q 'stats row' "$s/err"; then
+	ok "post: a refusal keeps exit 1 and no stats warning"
+else bad "post: a refusal keeps exit 1"; fi
+mkdir "$s/nogit" && pr "$H" && echo "$go" >"$s/note"
+if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err" && posted && [ ! -s "$s/err" ]; then
+	ok "post: no stats warning outside a git repo"
+else bad "post: no stats warning outside a git repo"; fi
+
 want="gh pr merge 7 --merge --delete-branch --match-head-commit $H"
 pr "$H" && say MEMBER x "$go" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ] && ! merged; then
@@ -145,6 +166,30 @@ pr "$H" && say OWNER x "$go" && say NONE stranger "$pass"
 if run bash "$gate" 7; [ $? = 1 ]; then ok "gate: ignores a stranger's QA pass"; else bad "gate: stranger's pass"; fi
 pr "$H" && say OWNER x "Escalation: review at $H: owner's yes" && say OWNER x "Review: GO at $H (PR u), tier 0, gated on $G"
 if run bash "$gate" --dry-run --spec 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: --spec merges a tier 0 GO with no QA"; else bad "gate: --spec"; fi
+# stops <name> -- <comment bodies>: gate exits 1 with the stop message, merges nothing.
+stops() {
+	local name=$1; shift 2; pr "$H"
+	local b; for b; do say OWNER x "$b"; done
+	if run bash "$gate" --dry-run 7; [ $? = 1 ] && grep -q 'stops the merge' "$s/err" && ! merged; then
+		ok "gate: stops on $name"
+	else bad "gate: stops on $name"; fi
+}
+stops "QA: FAIL after a QA pass" -- "$go" "$pass" "QA: FAIL at $H"
+for f in "QA: FAIL" "QA fail" "## QA: FAIL at $H" "**QA: FAIL**" "Review: NO-GO" "NO-GO at $H" "Review: Kickback" "> qa: fail at ${H:0:12}"; do
+	stops "'${f:0:24}'" -- "$go" "$pass" "$f"
+done
+pr "$H" && say OWNER x "$go" && say OWNER x "QA: FAIL at $H" && say OWNER x "**Review: GO at $H**" && say OWNER x "## QA: PASS at $H"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then
+	ok "gate: takes markdown passes and a newer pass over an older fail"
+else bad "gate: markdown passes"; fi
+pr "$H" && say OWNER x "$go" && say OWNER x "$pass" && say OWNER x "QA: FAIL at $H2" && say OWNER x "NO-GO at ${H2:0:7}"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: an old-sha failure doesn't block a new head"; else bad "gate: old-sha failure"; fi
+for p in "QA passed" "LGTM at $H" "QA: pass" "QA: pass at ${H:0:12}"; do
+	pr "$H" && say OWNER x "$go" && say OWNER x "$p"
+	if run bash "$gate" --dry-run 7; [ $? = 1 ] && grep -q "off-format verdict ignored: $p; repost with post-verdict.sh" "$s/err"; then
+		ok "gate: refuses off-format pass '$p'"
+	else bad "gate: off-format pass '$p'"; fi
+done
 # The gate prints the latest Escalation's Follow-ups and warns on an old one.
 k="Kickback: 1 blockers at $H2"
 pr "$H" && say OWNER x "$k" && say OWNER x "$capnote" && say OWNER x "$rr" && say NONE bot "$pass"
