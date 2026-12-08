@@ -119,6 +119,30 @@ pr "$H" && say OWNER x "$go" && say NONE stranger "$pass"
 if run bash "$gate" 7; [ $? = 1 ]; then ok "gate: ignores a stranger's QA pass"; else bad "gate: stranger's pass"; fi
 pr "$H" && say OWNER x "Escalation: review at $H: owner's yes" && say OWNER x "Review: GO at $H (PR u), tier 0, gated on $G"
 if run bash "$gate" --dry-run --spec 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: --spec merges a tier 0 GO with no QA"; else bad "gate: --spec"; fi
+# stops <name> -- <comment bodies>: gate exits 1 with the stop message, merges nothing.
+stops() {
+	local name=$1; shift 2; pr "$H"
+	local b; for b; do say OWNER x "$b"; done
+	if run bash "$gate" --dry-run 7; [ $? = 1 ] && grep -q 'stops the merge' "$s/err" && ! merged; then
+		ok "gate: stops on $name"
+	else bad "gate: stops on $name"; fi
+}
+stops "QA: FAIL after a QA pass" -- "$go" "$pass" "QA: FAIL at $H"
+for f in "QA: FAIL" "QA fail" "## QA: FAIL at $H" "**QA: FAIL**" "Review: NO-GO" "NO-GO at $H" "Review: Kickback" "> qa: fail at ${H:0:12}"; do
+	stops "'${f:0:24}'" -- "$go" "$pass" "$f"
+done
+pr "$H" && say OWNER x "$go" && say OWNER x "QA: FAIL at $H" && say OWNER x "**Review: GO at $H**" && say OWNER x "## QA: PASS at $H"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then
+	ok "gate: takes markdown passes and a newer pass over an older fail"
+else bad "gate: markdown passes"; fi
+pr "$H" && say OWNER x "$go" && say OWNER x "$pass" && say OWNER x "QA: FAIL at $H2" && say OWNER x "NO-GO at ${H2:0:7}"
+if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: an old-sha failure doesn't block a new head"; else bad "gate: old-sha failure"; fi
+for p in "QA passed" "LGTM at $H" "QA: pass" "QA: pass at ${H:0:12}"; do
+	pr "$H" && say OWNER x "$go" && say OWNER x "$p"
+	if run bash "$gate" --dry-run 7; [ $? = 1 ] && grep -q "off-format verdict ignored: $p; repost with post-verdict.sh" "$s/err"; then
+		ok "gate: refuses off-format pass '$p'"
+	else bad "gate: off-format pass '$p'"; fi
+done
 pr "$H" && touch "$s/gh/down"
 if run bash "$gate" 7; [ $? = 6 ]; then ok "gate: exit 6 when gh can't read"; else bad "gate: gh down"; fi
 
