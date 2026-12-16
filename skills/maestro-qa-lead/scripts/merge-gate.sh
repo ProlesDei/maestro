@@ -45,11 +45,12 @@ done
 [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || die 2 'usage: merge-gate.sh [--dry-run] [--spec] <pr>'
 pr=$1
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" merge-gate || exit
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 fields=state,headRefOid,baseRefName,isCrossRepository,mergeCommit
-view=$(gh pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
+view=$(maestro_pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
 main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
 	die 2 "the agent notes' Base branch: line names no valid branch"
-[[ -n $main ]] || { main=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) && [[ -n $main ]]; } ||
+[[ -n $main ]] || { main=$(maestro_repo_view defaultBranchRef .defaultBranchRef.name) && [[ -n $main ]]; } ||
 	die 6 "gh couldn't read the repo's default branch"
 head=$(jq -r .headRefOid <<<"$view")
 [[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
@@ -59,7 +60,7 @@ why=$(jq -r --arg main "$main" '[
 	if .isCrossRepository then "fork" else empty end] | join(", ")' <<<"$view")
 [[ -z $why ]] || die 1 "PR $pr: $why"
 me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
-comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 6 "gh couldn't read PR $pr's comments"
+comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 firsts=$(jq -r --arg me "$me" \
 	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; "")' <<<"$comments") ||
 	die 6 "gh couldn't read PR $pr's comments"
@@ -124,14 +125,14 @@ jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author
 	| (map(select(.old)) | length | select(. > 0) | "merge-gate: warning: \(.) old Escalation(s) without Reason: treated as other"),
 	(map(select(.fu != [])) | last // empty | "merge-gate: open follow-ups from \(.f[0:80]):", (.fu[] | "  \(.)"))' <<<"$comments" >&2 ||
 	die 6 "jq couldn't read PR $pr's escalations"
-cmd=(gh pr merge "$pr" --merge --delete-branch --match-head-commit "$head")
+cmd=(merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then
-	echo "${cmd[*]}"
+	maestro_pr_command "${cmd[@]}"
 	exit 0
 fi
-out=$("${cmd[@]}" 2>&1) || true
+out=$(maestro_pr "${cmd[@]}" 2>&1) || true
 out=${out//$'\n'/ }
-view=$(gh pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
+view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
 [[ $(jq -r .state <<<"$view") == MERGED ]] || die 5 "not merged: ${out:-gh said nothing}"
 merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"

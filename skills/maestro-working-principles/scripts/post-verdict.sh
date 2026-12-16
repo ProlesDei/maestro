@@ -32,6 +32,7 @@ if [[ ${1-} == --head-moved ]]; then moved=1; shift; fi
 pr=$1 head=$2 src=$3
 [[ $pr =~ ^[0-9]+$ && $head =~ ^[0-9a-f]{40}$ ]] || die 2 'bad argument: pr is a number, head-sha 40 hex'
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" post-verdict || exit
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 tmp=$(mktemp) || die 6 "couldn't make a temp file"
 trap 'rm -f "$tmp"' EXIT
 if [[ $src == - ]]; then cat >"$tmp"; else [[ -f $src ]] || die 2 "no file $src"; cat -- "$src" >"$tmp"; fi
@@ -56,10 +57,10 @@ if [[ ${BASH_REMATCH[1]} == Escalation:* ]]; then
 		[[ -n $fu ]] || die 1 "Reason: round-cap needs \"Follow-ups:\" then each standing blocker, one \"- F<n> [blocker] ... Invariant: ... Sweep: ...\" line each"
 	fi
 fi
-now=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) || die 6 "gh couldn't read PR $pr"
+now=$(maestro_pr view "$pr" --json headRefOid --jq .headRefOid) || die 6 "gh couldn't read PR $pr"
 [[ $now =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
 [[ $now == "$head" || -n $moved ]] || die 1 "PR $pr's head is $now, not $head"
-id=$(gh api "repos/{owner}/{repo}/issues/$pr/comments" -F "body=@$tmp" --jq .id) || die 6 "gh couldn't post on PR $pr"
+id=$(maestro_comment "$pr" "$tmp") || die 6 "gh couldn't post on PR $pr"
 [[ $id =~ ^[0-9]+$ ]] || die 6 "post on PR $pr gave no comment id: ${id:0:80}"
 if common=$(git rev-parse --git-common-dir 2>/dev/null); then
 	grep -qF "\"pr\":$((10#$pr)),\"head\":\"$head\"" "$common/maestro/stats.jsonl" 2>/dev/null ||

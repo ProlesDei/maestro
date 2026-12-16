@@ -25,6 +25,7 @@ fi
 interval=${WAIT_REVIEW_INTERVAL:-60}
 [[ $interval =~ ^[0-9]+$ ]] || die 2 'WAIT_REVIEW_INTERVAL must be whole seconds'
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" wait-review || exit
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 
 # at <line>: whether the line's first sha, of 7 to 40 hex digits, is the
 # start of head.
@@ -36,13 +37,13 @@ at() {
 # returns 1 when gh failed.
 poll() {
 	local now firsts l
-	now=$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null) && [ -n "$now" ] || return 1
+	now=$(maestro_pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null) && [ -n "$now" ] || return 1
 	if [ "$now" != "$head" ]; then
 		state=moved line=$now
 		return 0
 	fi
 	[ -n "${me-}" ] || { me=$(gh api user --jq .login 2>/dev/null) && [ -n "$me" ]; } || return 1
-	firsts=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments" 2>/dev/null | jq -r --arg me "$me" \
+	firsts=$(maestro_comments "$pr" 2>/dev/null | jq -r --arg me "$me" \
 		'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .user.login == $me) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")') ||
 		return 1
 	state=wait line=

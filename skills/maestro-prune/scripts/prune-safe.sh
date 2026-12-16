@@ -104,15 +104,17 @@ files_label() {
 	done < <(git -C "$1" --no-optional-locks status --porcelain -z --ignored=matching 2>/dev/null || printf 'XX\0')
 }
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
+
 pr_done() {
 	command -v gh >/dev/null 2>&1 || return 1
-	case $(gh pr view "$1" --json state -q .state 2>/dev/null) in MERGED | CLOSED) return 0 ;; esac
+	case $(maestro_pr view "$1" --json state -q .state 2>/dev/null) in MERGED | CLOSED) return 0 ;; esac
 	return 1
 }
 
 closed_pushed() {
 	git merge-base --is-ancestor "$2" "refs/remotes/origin/$1" 2>/dev/null && command -v gh >/dev/null 2>&1 &&
-		[[ $(gh pr list --head "$1" --state all --json state --jq '.[0].state // ""' 2>/dev/null) == CLOSED ]]
+		[[ $(maestro_pr list --head "$1" --state all --json state --jq '.[0].state // ""' 2>/dev/null) == CLOSED ]]
 }
 
 freed=''
@@ -198,7 +200,7 @@ if [[ -d $ev && ! -L $common/maestro && ! -L $ev ]] && compgen -G "$ev/pr-*" >/d
 		for dir in "$ev"/pr-*; do
 			n=${dir##*/pr-}
 			[[ $n =~ ^[1-9][0-9]*$ && -d $dir && ! -L $dir ]] || { kept "$dir" not-a-pr-folder; continue; }
-			state=$(gh pr view "$n" --json state -q .state 2>/dev/null) || { kept "$dir" unverified; continue; }
+			state=$(maestro_pr view "$n" --json state -q .state 2>/dev/null) || { kept "$dir" unverified; continue; }
 			case $state in
 				MERGED | CLOSED) ;;
 				*) kept "$dir" "pr-$state"; continue ;;
