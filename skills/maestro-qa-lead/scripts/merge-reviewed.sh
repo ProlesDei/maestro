@@ -38,6 +38,8 @@ if [[ $remote != "$tested_base" ]]; then
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
+release_url=$(post_release_url)
 out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
 out=${out//$'\n'/ }
 view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
@@ -57,6 +59,7 @@ why=$(changed MERGED)
 merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"
 echo "$merge"
+post_release_report "$release_url"
 parent=$(git fetch -q origin "$merge" && git rev-parse --verify "$merge^1") || parent=unknown
 [[ $parent != unknown ]] || die 6 "merged $merge; couldn't read its parent"
 [[ $parent == "$tested_base" ]] || die 4 "merged $merge onto an untested base $parent"

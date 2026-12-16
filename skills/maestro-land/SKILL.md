@@ -40,3 +40,5 @@ Next: merge-gate.sh <n> by a person or the chief of staff | maestro-chief-of-sta
 ```
 
 **Reply:** the block above, each check's exit code, and what's left open.
+
+Whoever merges includes the merge script’s optional `Post-release check:` result in the report to the owner. On failure, leave the merge in place.

@@ -105,6 +105,8 @@ Steps 1 to 4 merge a ticket's PR: on a ticket, read [ticket.md](ticket.md#phase-
 
 Under `Answer:`, give the tier, one line per criterion, steps for each failure, the comment id, the merge commit or why there is none, and any worktree left behind. After a fresh QA pass on an area with no matching path, offer the team a filename and a draft [verification path](#verification-paths) under `Answer:`. Use only steps you ran and results you saw. Leave saving the file to the team. Use `Next:` to name who acts and what they do. After a merge, use `maestro-planner follow-ups <id>` when `New tickets:` or review's `Follow-ups:` has items, else `none`.
 
+When you confirm a queued merge or merge by hand, run [post-release.sh](../scripts/post-release.sh) with bash once for that merge. The merge scripts run it themselves. Include the optional `Post-release check:` result under `Answer:` in the report to the owner. On failure, leave the merge in place.
+
 ## Verification paths
 
 Teams can keep one Markdown file per feature or area in `docs/maestro/verification/`. Use four nonblank lines in this order, with one value per line. For example, `search.md` could contain the following.
