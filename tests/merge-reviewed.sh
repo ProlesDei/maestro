@@ -4,6 +4,7 @@ scripts=$(cd "$(dirname "$0")/../skills/maestro-qa-lead/scripts" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export fixture="$tmp/gh" PATH="$tmp/bin:$PATH"
+export MAESTRO_GH_MODE=graphql
 mkdir "$fixture" "$tmp/bin"
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
