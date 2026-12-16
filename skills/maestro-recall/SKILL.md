@@ -19,7 +19,7 @@ You hand back a brief of where a topic stands now. Read only: change nothing, wr
 
 1. **Chat history.** Search the harness's session logs, newest file first. Read only the matching exchanges, never whole transcripts. Skip the current session.
    - Claude Code: `~/.claude/projects/<cwd with each character but a letter or digit as ->/*.jsonl`, plus that project's `memory/` folder.
-   - Codex: `~/.codex/sessions/`.
+   - Codex: `~/.codex/sessions/`. If `codex` or that folder is missing, skip this source and say why under `Sources:`.
 2. **Tickets.** List the tickets on the ticket board with their bodies, then read each match's whole comment trail and history.
 3. **Git.** Search commits across all refs in the time window, scoped to the paths that match. Check local and remote branches and linked worktrees.
 4. **PRs.** Search PRs for the topic.
