@@ -6,6 +6,8 @@ argument-hint: "<PR | ticket id | what the QA lead wants>"
 
 # Work for the QA lead
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 Use the [PR test](references/test-a-pr.md) to verify the requested behavior. QA may merge a reviewed PR, or one whose ticket the planner routed straight to QA if its diff still fits that route.
 
 Follow **maestro-working-principles**. Read and write tickets on the ticket board.

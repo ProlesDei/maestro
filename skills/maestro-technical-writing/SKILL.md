@@ -5,6 +5,8 @@ description: "Write or edit text for later readers. Use for /maestro-technical-w
 
 # Technical writing
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 Write so a tired engineer gets it on the first read. Hand back the finished text with each claim checked.
 
 ## Phase A: Pick the shape

@@ -6,6 +6,8 @@ argument-hint: "<design <id>>"
 
 # Work for the designer
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 Work from a `Design:` ticket from the planner. Leave the app's code alone.
 
 Follow **maestro-working-principles**. Read and write tickets on the ticket board.

@@ -83,6 +83,7 @@ sys.exit(bad)
 EOF
 
 bash skills/maestro-qa-lead/scripts/check-paths.sh || bad "verification paths"
+bash tests/attribution.sh || bad "tests/attribution.sh"
 bash tests/verification-paths.sh || bad "tests/verification-paths.sh"
 bash tests/post-release.sh || bad "tests/post-release.sh"
 bash tests/scripts.sh || bad "tests/scripts.sh"
