@@ -3,6 +3,7 @@ set -euo pipefail
 scripts=$(cd "$(dirname "$0")/../skills/maestro-qa-lead/scripts" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+unset MAESTRO_GH_MODE
 export fixture="$tmp/gh" PATH="$tmp/bin:$PATH"
 mkdir "$fixture" "$tmp/bin"
 cat > "$tmp/bin/gh" <<'STUB'
@@ -50,7 +51,7 @@ git merge -q --no-ff topic -m merged
 moved_merge=$(git rev-parse HEAD)
 git push -q origin "$M:refs/heads/clean" "$moved_merge:refs/heads/moved" base
 
-start() {
+reset_fixture() {
     name=$1
     rm -f "$fixture"/*
     steps=0
@@ -62,6 +63,10 @@ reply() {
     echo "$1" > "$fixture/$steps.args"
     echo "${2-}" > "$fixture/$steps.out"
     echo "${3:-0}" > "$fixture/$steps.rc"
+}
+start() {
+    reset_fixture "$@"
+    reply 'api graphql -f query=query { viewer { login } }'
 }
 fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
 view="pr view 1 --json $fields"
@@ -208,7 +213,7 @@ merge
 merged "$G"
 check 6 "$G" "couldn't read its parent"
 
-start 'wrong argument count'
+reset_fixture 'wrong argument count'
 verify 2 '' 'usage:' "$scripts/merge-reviewed.sh"
-start 'bad argument'
+reset_fixture 'bad argument'
 verify 2 '' 'bad argument' "$scripts/merge-reviewed.sh" 1 short base "$G"
