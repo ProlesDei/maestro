@@ -1,8 +1,7 @@
 ---
 name: maestro-recall
-description: "Rebuild your recent context on a topic from chat history, tickets, git and PRs, check it against the repo as it is now, and return a short brief. Use for /maestro-recall, 'recall my work on X', 'catch me up on X', 'where did I leave off', or before you start or resume work on a topic."
+description: "Rebuild your recent context on a topic from chat history, tickets, git and PRs, check it against the repo as it is now, and return a short brief. Use for /maestro-recall, 'recall my work on X', 'catch me up on X' or 'where did I leave off'."
 argument-hint: "<topic> [--since <days>]"
-disable-model-invocation: true
 ---
 
 # Recall
@@ -19,7 +18,7 @@ You hand back a brief of where a topic stands now. Read only: change nothing, wr
 
 1. **Chat history.** Search the harness's session logs, newest file first. Read only the matching exchanges, never whole transcripts. Skip the current session.
    - Claude Code: `~/.claude/projects/<cwd with each character but a letter or digit as ->/*.jsonl`, plus that project's `memory/` folder.
-   - Codex: `~/.codex/sessions/`.
+   - Codex: `~/.codex/sessions/`. If `codex` or that folder is missing, skip this source and say why under `Sources:`.
 2. **Tickets.** List the tickets on the ticket board with their bodies, then read each match's whole comment trail and history.
 3. **Git.** Search commits across all refs in the time window, scoped to the paths that match. Check local and remote branches and linked worktrees.
 4. **PRs.** Search PRs for the topic.

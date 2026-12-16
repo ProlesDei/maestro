@@ -21,7 +21,7 @@ Drive one PR with no ticket through review and QA on one head. You never merge: 
 
 ## Phase C: Review, then QA, on `H`
 
-1. Run review in a fresh session or subagent that sees none of your notes: have it read [maestro-code-review's SKILL.md](../maestro-code-review/SKILL.md) and follow it for `<PR>`. That skill only starts by a person's call, so a session can't start it by name.
+1. Ask a fresh session or subagent that sees none of your notes to load [maestro-code-review](../maestro-code-review/SKILL.md) for `<PR>`.
 2. Each verdict, review's and QA's, goes on the PR before your next commit, posted with [post-verdict.sh](../maestro-working-principles/scripts/post-verdict.sh). Post any a run handed back unposted.
 3. **Kickback**: fix or answer each blocker as Phase D step 4 of **maestro-software-engineer** says, rerun Phase B, and go back to step 1. Review caps the loop: `round_cap` Kickbacks, or two on one criterion or function, then a round-cap `Escalation:` from [review-prep.sh](../maestro-code-review/scripts/review-prep.sh); after it, review checks only the blockers still standing and posts `Rereview:`.
 4. **GO at `H`**: run QA the same way in another fresh session, at `H`, from [maestro-qa-lead's SKILL.md](../maestro-qa-lead/SKILL.md) for `<PR>`, when the [build rules](../maestro-working-principles/references/build.md#pull-requests) allow: after the GO, or alongside review on the final round or with the agent notes' `Parallel QA: yes`.

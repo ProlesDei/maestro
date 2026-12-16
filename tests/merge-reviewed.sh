@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+set -euo pipefail
+scripts=$(cd "$(dirname "$0")/../skills/maestro-qa-lead/scripts" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export fixture="$tmp/gh" PATH="$tmp/bin:$PATH"
+mkdir "$fixture" "$tmp/bin"
+cat > "$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+n=$(cat "$fixture/count")
+n=$((n + 1))
+echo "$n" > "$fixture/count"
+want=$(cat "$fixture/$n.args")
+if [[ $* != "$want" ]]; then
+    echo "expected gh $want, got gh $*" >> "$fixture/error"
+    exit 99
+fi
+cat "$fixture/$n.out"
+exit "$(cat "$fixture/$n.rc")"
+STUB
+chmod +x "$tmp/bin/gh"
+git init -q --bare "$tmp/origin"
+git init -q "$tmp/work"
+cd "$tmp/work"
+git config user.name Test
+git config user.email test
+git remote add origin "$tmp/origin"
+git checkout -qb base
+echo original > feature
+git add feature
+git commit -qm initial
+G=$(git rev-parse HEAD)
+git checkout -qb topic
+echo change > feature
+git commit -qam feature
+H=$(git rev-parse HEAD)
+git checkout -q base
+echo unrelated > other
+git add other
+git commit -qm disjoint
+disjoint=$(git rev-parse HEAD)
+echo conflicting > feature
+git commit -qam overlap
+overlap=$(git rev-parse HEAD)
+tree=$(git rev-parse "$H^{tree}")
+M=$(git commit-tree "$tree" -p "$G" -p "$H" -m merged)
+git checkout -q --detach "$disjoint"
+git merge -q --no-ff topic -m merged
+moved_merge=$(git rev-parse HEAD)
+git push -q origin "$M:refs/heads/clean" "$moved_merge:refs/heads/moved" base
+
+start() {
+    name=$1
+    rm -f "$fixture"/*
+    steps=0
+    echo 0 > "$fixture/count"
+    git --git-dir="$tmp/origin" update-ref refs/heads/base "${2:-$G}"
+}
+reply() {
+    steps=$((steps + 1))
+    echo "$1" > "$fixture/$steps.args"
+    echo "${2-}" > "$fixture/$steps.out"
+    echo "${3:-0}" > "$fixture/$steps.rc"
+}
+fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
+view="pr view 1 --json $fields"
+open() {
+    reply "$view" "{\"headRefOid\":\"${1:-$H}\",\"state\":\"${2:-OPEN}\",\"baseRefName\":\"${3:-base}\",\"isCrossRepository\":${4:-false}}"
+}
+merge() { reply "pr merge 1 --merge --match-head-commit $H" "${1-}" "${2:-0}"; }
+merged() {
+    reply "$view" "{\"headRefOid\":\"${2:-$H}\",\"state\":\"MERGED\",\"baseRefName\":\"base\",\"isCrossRepository\":false,\"mergeCommit\":{\"oid\":\"$1\"}}"
+}
+verify() {
+    local expected=$1 stdout=$2 reason=$3 rc=0
+    shift 3
+    bash "$@" > "$tmp/out" 2> "$tmp/err" || rc=$?
+    if [[ $rc != "$expected" || $(cat "$tmp/out") != "$stdout" || $(cat "$fixture/count") != "$steps" || -f $fixture/error ]] ||
+        { [[ -n $reason ]] && ! grep -Fq -- "$reason" "$tmp/err"; }; then
+        echo "FAIL $name: exit $rc (expected $expected), gh calls $(cat "$fixture/count")/$steps" >&2
+        cat "$tmp/out" "$tmp/err" >&2
+        [[ ! -f $fixture/error ]] || cat "$fixture/error" >&2
+        exit 1
+    fi
+    echo "ok: $name"
+}
+check() { verify "$@" "$scripts/merge-reviewed.sh" 1 "$H" base "$G"; }
+
+start 'head changed between QA and merge'
+open "$overlap"
+check 1 '' "PR changed since QA: head $overlap"
+
+start 'head changed during merge attempt'
+open
+merge 'head mismatch' 1
+open "$overlap"
+check 1 '' "PR changed since QA: head $overlap: head mismatch"
+
+start 'head changed after review'
+reply 'pr view 1 --json headRefOid --jq .headRefOid' "$overlap"
+verify 4 "qa_start=moved: head moved off $H to $overlap" '' "$scripts/qa-gate.sh" 1 "$H" no
+
+start 'review escalation stops QA'
+reply 'pr view 1 --json headRefOid --jq .headRefOid' "$H"
+reply 'api user --jq .login' reviewer
+note="Escalation: review at $H: round cap"
+reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"$note\"}]"
+verify 1 "qa_start=rejected: QA not needed: review rejected $H: $note" '' "$scripts/qa-gate.sh" 1 "$H" no
+
+start 'clean merge'
+open
+merge
+merged "$M"
+check 0 "$M" ''
+
+start 'base moved with overlap' "$overlap"
+open
+check 3 '' "$overlap changes feature"
+
+start 'base moved without overlap' "$disjoint"
+open
+merge
+merged "$moved_merge"
+check 4 "$moved_merge" "onto an untested base $disjoint"
+
+start 'unexpected first parent after base check'
+open
+merge
+merged "$moved_merge"
+check 4 "$moved_merge" "onto an untested base $disjoint"
+
+for bucket in refused pending fail cancel; do
+    start "merge refused ($bucket)"
+    open
+    merge refused 1
+    open
+    reply 'pr merge 1 --disable-auto'
+    reply "$view" '{"autoMergeRequest":null}'
+    reason='not merged: refused; auto-merge off: true'
+    case $bucket in
+        refused) checks='[]' ;;
+        pending) checks='[{"name":"build","bucket":"pending"}]'; reason="$reason; required checks pending: build" ;;
+        *) checks="[{\"name\":\"build\",\"bucket\":\"$bucket\"}]"; reason="$reason; required checks red: build" ;;
+    esac
+    reply 'pr checks 1 --required --json name,bucket' "$checks" 1
+    check 5 '' "$reason"
+done
+
+start 'auto-merge could not be disabled'
+open
+merge
+open
+reply 'pr merge 1 --disable-auto' '' 1
+reply "$view" '' 1
+reply 'pr checks 1 --required --json name,bucket' '' 1
+check 5 '' 'auto-merge off: false'
+
+start 'PR closed before merge'
+open "$H" CLOSED
+check 1 '' 'state CLOSED'
+start 'PR retargeted before merge'
+open "$H" OPEN other
+check 1 '' 'base other'
+start 'fork refused'
+open "$H" OPEN base true
+check 1 '' 'fork'
+
+start 'base gone'
+git --git-dir="$tmp/origin" update-ref -d refs/heads/base
+open
+check 3 '' 'base base moved since QA pass: gone'
+
+start 'base history replaced'
+root=$(git commit-tree "$tree" -m replacement)
+git push -q origin "$root:refs/heads/replacement"
+git --git-dir="$tmp/origin" update-ref refs/heads/base "$root"
+open
+check 3 '' "and git couldn't compare it"
+
+start 'remote unavailable'
+git remote set-url origin "$tmp/missing"
+open
+check 6 '' 'git ls-remote origin failed'
+git remote set-url origin "$tmp/origin"
+
+start 'PR unreadable before merge'
+reply "$view" '' 1
+check 6 '' "not merged: gh couldn't read PR"
+start 'PR unreadable after attempt'
+open
+merge
+reply "$view" '' 1
+check 6 '' "merge state unknown: gh couldn't read PR"
+start 'merged head differs'
+open
+merge
+merged "$M" "$overlap"
+check 1 '' "PR changed since QA: head $overlap"
+start 'missing merge commit'
+open
+merge
+merged ''
+check 6 '' 'merged with no merge commit'
+start 'merge parent unreadable'
+open
+merge
+merged "$G"
+check 6 "$G" "couldn't read its parent"
+
+start 'wrong argument count'
+verify 2 '' 'usage:' "$scripts/merge-reviewed.sh"
+start 'bad argument'
+verify 2 '' 'bad argument' "$scripts/merge-reviewed.sh" 1 short base "$G"

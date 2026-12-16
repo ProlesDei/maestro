@@ -54,6 +54,7 @@ main=${2-} given=${2-}
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || die 1 "needs bash 4.4 or later (macOS: brew install bash)"
 [[ $(git version) =~ ([0-9]+)\.([0-9]+) ]] && ((BASH_REMATCH[1] * 100 + BASH_REMATCH[2] >= 238)) || die 1 "needs git 2.38 or later"
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" review-prep || exit
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 # Paths as written, not quoted. Attributes from an empty tree and no
 # global attributes file, so a -diff in the PR's or the checkout's
 # .gitattributes, or the user's, hides no code from the counts or the
@@ -183,16 +184,16 @@ maestro/*)
 	want=$target
 	[[ $want =~ ^maestro/[A-Za-z0-9._/-]+$ ]] || die 2 "$target is no maestro/<name> branch"
 	# {owner}: keeps out fork PRs, which anyone can open on any branch name.
-	pr=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$want&state=all&per_page=1" --jq '.[0].number // empty') ||
+	pr=$(maestro_find_pr "$want" all '.[0].number // empty') ||
 		die 1 "gh couldn't list the PRs of $want"
 	[ -n "$pr" ] || die 3 "no PR from $want"
 	;;
 '#'[0-9]* | [0-9]*)
 	pr=${target#'#'}
 	[[ $pr =~ ^[0-9]+$ ]] || die 2 "$target is no PR number"
-	if ! gh pr view "$pr" --json number >/dev/null 2>&1; then
+	if ! maestro_pr view "$pr" --json number >/dev/null 2>&1; then
 		want=maestro/$pr
-		pr=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$want&state=all&per_page=1" --jq '.[0].number // empty') ||
+		pr=$(maestro_find_pr "$want" all '.[0].number // empty') ||
 			die 1 "gh couldn't read PR $target or list the PRs of $want"
 		[ -n "$pr" ] || die 3 "no PR from $want"
 	fi
@@ -200,7 +201,7 @@ maestro/*)
 *) die 2 "want a PR number or maestro/<name>, not $target" ;;
 esac
 
-view=$(gh pr view "$pr" --json number,url,title,body,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeCommit) ||
+view=$(maestro_pr view "$pr" --json number,url,title,body,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeCommit) ||
 	die 1 "couldn't read PR $pr"
 H=$(jq -r .headRefOid <<<"$view")
 branch=$(jq -r .headRefName <<<"$view")
@@ -384,7 +385,7 @@ lines=$n_lines nfiles=$n_files binary=$n_binary tier2=$n_tier2
 # reads no diff, so its kickback is never a base.
 verdict='startswith("Review:") or test("^NO-GO(\\W|$)") or test("^Rereview: (pass|[0-9]+ blockers?) at ") or (startswith("Kickback:") and (startswith("Kickback: QA fail") | not))'
 me=$(gh api user --jq .login 2>/dev/null) && [ -n "$me" ] || die 1 "gh couldn't read its own login"
-comments=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments") || die 1 "gh couldn't read PR $pr's comments"
+comments=$(maestro_comments "$pr") || die 1 "gh couldn't read PR $pr's comments"
 trusted='.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body'
 firsts=$(jq -r --arg me "$me" "$trusted"' | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")' <<<"$comments") ||
 	die 1 "gh couldn't read PR $pr's comments"

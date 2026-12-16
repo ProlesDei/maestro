@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+scripts=$root/skills/maestro-working-principles/scripts
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+unset GH_REPO GH_HOST AUTH REST GRAPHQL
+mkdir "$tmp/bin"
+for tool in bash git dirname sed tr awk sleep; do
+	ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
+done
+
+run() {
+	status=0
+	out=$(PATH="$tmp/bin" bash "$scripts/preflight.sh" 2>&1) || status=$?
+	[[ $status == "$1" ]] || { echo "FAIL exit $status: $out"; exit 1; }
+}
+has() { [[ $out == *"$1"* ]] || { echo "FAIL missing $1: $out"; exit 1; }; }
+lacks() { [[ $out != *"$1"* ]] || { echo "FAIL unexpected $1: $out"; exit 1; }; }
+
+cd "$tmp"
+run 1
+has 'Git worktree'
+git init -q repo
+cd repo
+git checkout -qb main
+git commit -qm root --allow-empty
+run 0
+has "gh isn't installed"
+has 'base=main'
+has 'playwright-cli missing'
+has 'Playwright/Chromium not found'
+status=0
+out=$(PATH="$tmp/bin" bash "$root/skills/maestro-designer/scripts/screens.sh" --shoot --out shots --widths 375 --run test index.html 2>&1) || status=$?
+[[ $status == 4 ]]
+has 'stop=no browser'
+has 'playwright-cli'
+has 'npm install -g @playwright/cli'
+
+cat > "$tmp/bin/gh" <<'GH'
+#!/bin/bash
+echo private-output >&2
+case "$1 $2" in
+'auth status') exit "${AUTH:-0}" ;;
+'api repos/{owner}/{repo}') exit "${REST:-0}" ;;
+'api graphql') [[ $* == *query* ]] && exit "${GRAPHQL:-0}" ;;
+esac
+exit 1
+GH
+chmod +x "$tmp/bin/gh"
+ln -s "$tmp/bin/bash" "$tmp/bin/chromium"
+AUTH=1 run 0
+has 'gh auth'
+has 'Playwright/Chromium found'
+lacks private-output
+REST=1 run 0
+has 'REST unavailable'
+lacks 'GraphQL unavailable'
+GRAPHQL=1 run 0
+has 'GraphQL unavailable'
+has 'REST fallback'
+has 'PR'
+REST=1 GRAPHQL=1 run 0
+has 'REST unavailable'
+has 'GraphQL unavailable'
+lacks 'REST fallback'
+rm "$tmp/bin/chromium"
+mkdir -p node_modules/playwright
+run 0
+has 'Playwright/Chromium found'
+rmdir node_modules/playwright node_modules
+ln -s "$tmp/bin/bash" "$tmp/bin/playwright-cli"
+touch package.json
+run 0
+has node_modules
+has 'install command'
+lacks 'playwright-cli missing'
+mkdir node_modules
+run 0
+lacks 'warning'
+rm package.json
+echo 'ok: preflight worktree, gh auth, REST, GraphQL, browsers and dependencies'
+
+echo '- Base branch: `dev`' > AGENTS.md
+git add AGENTS.md
+git commit -qm notes
+git branch dev
+git commit -qm main-only --allow-empty
+git checkout -qb ticket
+git commit -qm ticket --allow-empty
+git init -q --bare "$tmp/origin"
+git remote add origin "$tmp/origin"
+git push -q origin main dev
+git update-ref -d refs/remotes/origin/main
+before=$(git rev-parse HEAD)
+run 0
+has 'base=dev'
+has 'main-only'
+has 'git cherry-pick'
+lacks rebase
+[[ ! -e .git/FETCH_HEAD ]]
+status=0
+out=$(bash "$scripts/sync-main.sh" dev 2>&1) || status=$?
+[[ $status == 3 && $(git rev-parse HEAD) == "$before" ]]
+has 'main-only'
+has 'git cherry-pick'
+git checkout -qb clean dev
+git commit -qm clean --allow-empty
+git checkout -q dev
+git commit -qm advance --allow-empty
+git push -q origin dev
+git checkout -q clean
+run 0
+has 'sync-main.sh dev'
+lacks 'main-only'
+out=$(bash "$scripts/sync-main.sh" dev)
+has 'result=merged'
+run 0
+lacks warning
+git checkout -q ticket
+status=0
+out=$(bash "$scripts/sync-main.sh" dev 2>&1) || status=$?
+[[ $status == 3 && $(git rev-parse HEAD) == "$before" ]]
+has 'main-only'
+git checkout -q clean
+git branch other "$(git commit-tree -m unrelated 'HEAD^{tree}')"
+git push -q origin other
+git checkout -qb other-ticket other
+out=$(bash "$scripts/sync-main.sh" other)
+has 'result=up_to_date'
+echo 'Base branch: absent' > AGENTS.md
+run 0
+has 'git fetch origin absent'
+echo 'Base branch: bad..ref' > AGENTS.md
+run 0
+has 'invalid branch'
+echo 'ok: preflight base ancestry and sync-main refusal before merge'

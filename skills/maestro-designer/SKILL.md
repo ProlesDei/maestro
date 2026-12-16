@@ -2,7 +2,6 @@
 name: maestro-designer
 description: "Turn a Design: ticket into two or three directions in HTML and CSS with the app's own look. Pick one, write a spec QA can test, and open a draft PR for the owner to approve or send back. Use for /maestro-designer, 'design T-12' or 'rework the design on T-12'. Not for building the screens (maestro-software-engineer), testing them (maestro-qa-lead) or reviewing code (maestro-code-review)."
 argument-hint: "<design <id>>"
-disable-model-invocation: true
 ---
 
 # Work for the designer

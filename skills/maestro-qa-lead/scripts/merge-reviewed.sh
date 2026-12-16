@@ -14,6 +14,7 @@ die() { echo "merge-reviewed: $2" >&2; exit "$1"; }
 pr=$1 head=$2 base=$3 tested_base=$4
 [[ $pr =~ ^[0-9]+$ && $head =~ ^[a-f0-9]{40}$ && $tested_base =~ ^[a-f0-9]{40}$ && -n $base ]] || die 2 'bad argument'
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" merge-reviewed || exit
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 # changed <state>: what differs from what QA tested, comma apart.
 changed() {
 	jq -r --arg head "$head" --arg base "$base" --arg state "$1" '[
@@ -23,7 +24,7 @@ changed() {
 		if .isCrossRepository then "fork" else empty end] | join(", ")' <<<"$view"
 }
 fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
-view=$(gh pr view "$pr" --json "$fields") || die 6 "not merged: gh couldn't read PR $pr"
+view=$(maestro_pr view "$pr" --json "$fields") || die 6 "not merged: gh couldn't read PR $pr"
 why=$(changed OPEN)
 [[ -z $why ]] || die 1 "PR changed since QA: $why"
 remote=$(git ls-remote origin "refs/heads/$base") || die 6 "not merged: git ls-remote origin failed"
@@ -37,16 +38,16 @@ if [[ $remote != "$tested_base" ]]; then
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
-out=$(gh pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
+out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
 out=${out//$'\n'/ }
-view=$(gh pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
+view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
 if [[ $(jq -r .state <<<"$view") != MERGED ]]; then
 	why=$(changed OPEN)
 	[[ -z $why ]] || die 1 "PR changed since QA: $why: $out"
 	# A queued or auto-merge PR would merge a later push no one tested.
-	gh pr merge "$pr" --disable-auto >/dev/null 2>&1 || true
-	view=$(gh pr view "$pr" --json "$fields") || view='{"autoMergeRequest":"unknown"}'
-	checks=$(gh pr checks "$pr" --required --json name,bucket 2>/dev/null) || true
+	maestro_pr merge "$pr" --disable-auto >/dev/null 2>&1 || true
+	view=$(maestro_pr view "$pr" --json "$fields") || view='{"autoMergeRequest":"unknown"}'
+	checks=$(maestro_pr checks "$pr" --required --json name,bucket 2>/dev/null) || true
 	red=$(jq -r '[.[]? | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' <<<"${checks:-[]}" 2>/dev/null) || red=''
 	wait=$(jq -r '[.[]? | select(.bucket == "pending") | .name] | join(", ")' <<<"${checks:-[]}" 2>/dev/null) || wait=''
 	die 5 "not merged: ${out:-gh said nothing}; auto-merge off: $(jq '.autoMergeRequest == null' <<<"$view")${red:+; required checks red: $red}${wait:+; required checks pending: $wait}"
