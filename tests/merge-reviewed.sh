@@ -50,7 +50,7 @@ git merge -q --no-ff topic -m merged
 moved_merge=$(git rev-parse HEAD)
 git push -q origin "$M:refs/heads/clean" "$moved_merge:refs/heads/moved" base
 
-start() {
+reset_fixture() {
     name=$1
     rm -f "$fixture"/*
     steps=0
@@ -63,6 +63,11 @@ reply() {
     echo "${2-}" > "$fixture/$steps.out"
     echo "${3:-0}" > "$fixture/$steps.rc"
 }
+start() {
+    reset_fixture "$@"
+    reply "api graphql -f query=query { viewer { login } }" '{"data":{"viewer":{"login":"reviewer"}}}'
+}
+unset MAESTRO_GH_MODE
 fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
 view="pr view 1 --json $fields"
 open() {
@@ -208,7 +213,7 @@ merge
 merged "$G"
 check 6 "$G" "couldn't read its parent"
 
-start 'wrong argument count'
+reset_fixture 'wrong argument count'
 verify 2 '' 'usage:' "$scripts/merge-reviewed.sh"
-start 'bad argument'
+reset_fixture 'bad argument'
 verify 2 '' 'bad argument' "$scripts/merge-reviewed.sh" 1 short base "$G"
