@@ -140,14 +140,21 @@ refuse() {
 	local b; for b; do say OWNER x "$b"; done
 	if run bash "$gate" 7; [ $? = 1 ] && ! merged; then ok "gate: refuses $name"; else bad "gate: refuses $name"; fi
 }
+gate_action() {
+	if grep -q "^merge-gate: action=$1: " "$s/err"; then ok "gate: $2 -> $1"; else bad "gate: $2 action"; fi
+}
 refuse "a moved head" "$H2" false main -- "$go" "$pass"
 refuse "a missing QA pass" "$H" false main -- "$go"
 refuse "a stale review" "$H" false main -- "Review: GO at $H2 (PR u), tier 1" "$pass"
+gate_action review "a stale review"
 refuse "a stale QA pass" "$H" false main -- "$go" "QA: pass at $H2 (PR u)"
+gate_action qa "a stale QA pass"
 refuse "a later review kickback" "$H" false main -- "$go" "$pass" "Kickback: 1 blockers at $H"
 refuse "a later QA fail" "$H" false main -- "$go" "$pass" "Kickback: QA fail at $H (PR u)"
 refuse "a later escalation" "$H" false main -- "$go" "$pass" "Escalation: QA at $H: merge"
+gate_action stop "a later escalation"
 refuse "a fork" "$H" true main -- "$go" "$pass"
+gate_action stop "a fork"
 rr="Rereview: pass at $H (PR u), gated on $G"
 refuse "a Rereview: pass at an old sha" "$H" false main -- "Kickback: 1 blockers at $H2" "Rereview: pass at $H2 (PR u), gated on $G" "$pass"
 refuse "a Rereview with blockers after a GO" "$H" false main -- "$go" "$pass" "Rereview: 1 blockers at $H"
@@ -162,6 +169,7 @@ refuse "main when the notes declare another base" "$H" false main -- "$go" "$pas
 rm "$s/t/AGENTS.md"
 pr "$H" && say OWNER x "$go"
 if run bash "$gate" --spec 7; [ $? = 1 ] && ! merged; then ok "gate: refuses --spec without a tier 0 GO"; else bad "gate: --spec tier 1"; fi
+gate_action review "spec without a tier 0 GO"
 pr "$H" && say OWNER x "$go" && say NONE stranger "$pass"
 if run bash "$gate" 7; [ $? = 1 ]; then ok "gate: ignores a stranger's QA pass"; else bad "gate: stranger's pass"; fi
 pr "$H" && say OWNER x "Escalation: review at $H: owner's yes" && say OWNER x "Review: GO at $H (PR u), tier 0, gated on $G"

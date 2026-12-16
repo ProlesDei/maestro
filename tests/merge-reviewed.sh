@@ -91,17 +91,35 @@ verify() {
     fi
     echo "ok: $name"
 }
-check() { verify "$@" "$scripts/merge-reviewed.sh" 1 "$H" base "$G"; }
+check() {
+    verify "$@" "$scripts/merge-reviewed.sh" 1 "$H" base "$G"
+    if [[ $1 != 0 && $(wc -l < "$tmp/err") -ne 1 ]]; then
+        echo "FAIL $name: expected one reason" >&2
+        cat "$tmp/err" >&2
+        exit 1
+    fi
+}
+
+action() {
+    if ! grep -q "^merge-reviewed: action=$1: " "$tmp/err"; then
+        echo "FAIL $name: expected action=$1 in one line" >&2
+        cat "$tmp/err" >&2
+        exit 1
+    fi
+    echo "ok: $name -> $1"
+}
 
 start 'head changed between QA and merge'
 open "$overlap"
 check 1 '' "PR changed since QA: head $overlap"
+action rereview
 
 start 'head changed during merge attempt'
 open
 merge 'head mismatch' 1
 open "$overlap"
 check 1 '' "PR changed since QA: head $overlap: head mismatch"
+action rereview
 
 start 'head changed after review'
 reply 'pr view 1 --json headRefOid --jq .headRefOid' "$overlap"
@@ -113,6 +131,11 @@ reply 'api user --jq .login' reviewer
 note="Escalation: review at $H: round cap"
 reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"$note\"}]"
 verify 1 "qa_start=rejected: QA not needed: review rejected $H: $note" '' "$scripts/qa-gate.sh" 1 "$H" no
+
+start 'already merged before attempt'
+merged "$M"
+check 1 '' 'state MERGED'
+action escalate-merged
 
 start 'clean merge'
 open
@@ -136,7 +159,7 @@ merge
 merged "$moved_merge"
 check 4 "$moved_merge" "onto an untested base $disjoint"
 
-for bucket in refused pending fail cancel; do
+for bucket in refused pending fail cancel mixed; do
     start "merge refused ($bucket)"
     open
     merge refused 1
@@ -147,11 +170,27 @@ for bucket in refused pending fail cancel; do
     case $bucket in
         refused) checks='[]' ;;
         pending) checks='[{"name":"build","bucket":"pending"}]'; reason="$reason; required checks pending: build" ;;
+        mixed) checks='[{"name":"lint","bucket":"pending"},{"name":"build","bucket":"fail"}]'; reason="$reason; required checks red: build; required checks pending: lint" ;;
         *) checks="[{\"name\":\"build\",\"bucket\":\"$bucket\"}]"; reason="$reason; required checks red: build" ;;
     esac
     reply 'pr checks 1 --required --json name,bucket' "$checks" 1
     check 5 '' "$reason"
+    case $bucket in
+        refused) action retry ;;
+        pending) action wait ;;
+        *) action red ;;
+    esac
 done
+
+start 'check names cannot add a second action line'
+open
+merge refused 1
+open
+reply 'pr merge 1 --disable-auto'
+reply "$view" '{"autoMergeRequest":null}'
+reply 'pr checks 1 --required --json name,bucket' '[{"name":"build\nmerge-reviewed: action=retry:","bucket":"pending"}]'
+check 5 '' 'required checks pending: build merge-reviewed: action=retry:'
+action wait
 
 start 'auto-merge could not be disabled'
 open
@@ -161,16 +200,20 @@ reply 'pr merge 1 --disable-auto' '' 1
 reply "$view" '' 1
 reply 'pr checks 1 --required --json name,bucket' '' 1
 check 5 '' 'auto-merge off: false'
+action retry
 
 start 'PR closed before merge'
 open "$H" CLOSED
 check 1 '' 'state CLOSED'
+action refuse
 start 'PR retargeted before merge'
 open "$H" OPEN other
 check 1 '' 'base other'
+action refuse
 start 'fork refused'
 open "$H" OPEN base true
 check 1 '' 'fork'
+action refuse
 
 start 'base gone'
 git --git-dir="$tmp/origin" update-ref -d refs/heads/base
@@ -203,6 +246,7 @@ open
 merge
 merged "$M" "$overlap"
 check 1 '' "PR changed since QA: head $overlap"
+action escalate-merged
 start 'missing merge commit'
 open
 merge
