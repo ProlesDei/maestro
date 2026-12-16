@@ -179,7 +179,8 @@ if [ -n "$prs" ]; then
 	}
 else
 	bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" plan-ready || exit
-	GH_PROMPT_DISABLED=1 gh pr list --state all --limit 1000 --json number,state,title,headRefName --jq "$filter" > "$tmp/prs" 2> "$tmp/gh-err" || {
+	source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
+	GH_PROMPT_DISABLED=1 maestro_pr list --state all --limit 1000 --json number,state,title,headRefName --jq "$filter" > "$tmp/prs" 2> "$tmp/gh-err" || {
 		echo "plan-ready: gh could not list pull requests: $(head -n 1 "$tmp/gh-err")" >&2
 		exit 6
 	}

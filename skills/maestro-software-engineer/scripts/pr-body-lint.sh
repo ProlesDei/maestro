@@ -49,7 +49,8 @@ fi
 
 if [ -n "$pr" ]; then
 	bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" pr-body-lint || exit
-	view=$(gh pr view "$pr" --json headRefOid,body --jq '.headRefOid, .body') || die 6 "gh couldn't read PR $pr"
+	source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
+	view=$(maestro_pr view "$pr" --json headRefOid,body --jq '.headRefOid, .body') || die 6 "gh couldn't read PR $pr"
 	head=${view%%$'\n'*}
 	case $view in
 	*$'\n'*) body=${view#*$'\n'} ;;
@@ -57,7 +58,7 @@ if [ -n "$pr" ]; then
 	esac
 	[ -n "$head" ] || die 6 "gh gave no head sha for PR $pr"
 	if [ -z "$base" ]; then
-		files=$(gh pr diff "$pr" --name-only) || die 6 "gh couldn't read PR $pr's diff; on a large diff, pass --diff-from <main>"
+		files=$(maestro_pr diff "$pr" --name-only) || die 6 "gh couldn't read PR $pr's diff; on a large diff, pass --diff-from <main>"
 	fi
 else
 	body=$(cat "$file") || die 6 "can't read $file"

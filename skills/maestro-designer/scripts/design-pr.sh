@@ -122,6 +122,7 @@ fi
 stop() { echo "stop=$1"; exit 3; }
 [[ $title == Design:* ]] || stop "$id is not a Design: ticket"
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" design-pr || exit
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 
 # The base branch the agent notes declare, else the remote's default.
 [[ -n $base ]] || base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
@@ -135,7 +136,7 @@ if [ -z "$base" ]; then
 fi
 git check-ref-format "refs/heads/$base" || die 2 "invalid base branch: $base"
 
-web=$(gh repo view --json url --jq .url) || die 1 "gh can't read this repo"
+web=$(maestro_repo_view url .url) || die 1 "gh can't read this repo"
 [[ $web =~ ^https://[^[:space:]]+$ ]] || die 1 "gh gave no repo URL: $web"
 branch=maestro/$id
 
@@ -219,14 +220,14 @@ raw() { echo "$web/blob/$sha/$d/$1?raw=true"; }
 	sed 's/`\{3,\}/` ` `/g' "$spec"
 	echo '```'
 } >"$tmp/body"
-pr=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$branch&state=open&per_page=1" --jq '.[0].html_url // empty') || die 1 "gh can't list PRs"
+pr=$(maestro_find_pr "$branch" open '.[0].html_url // empty') || die 1 "gh can't list PRs"
 [ -z "$pr" ] || [[ $pr =~ ^https://[^[:space:]]+$ ]] || die 1 "gh listed no PR URL: $pr"
 if [ -n "$pr" ]; then
-	gh pr edit "$pr" --body-file "$tmp/body" >/dev/null || die 1 "can't update $pr"
+	maestro_pr edit "$pr" --body-file "$tmp/body" >/dev/null || die 1 "can't update $pr"
 else
-	if ! pr=$(gh pr create --draft --base "$base" --head "$branch" --title "$title" --body-file "$tmp/body" 2>"$tmp/err"); then
+	if ! pr=$(maestro_pr create --draft --base "$base" --head "$branch" --title "$title" --body-file "$tmp/body" 2>"$tmp/err"); then
 		grep -qi 'draft' "$tmp/err" || die 1 "can't open the PR: $(head -c 300 "$tmp/err")"
-		pr=$(gh pr create --base "$base" --head "$branch" --title "$title (do not merge)" --body-file "$tmp/body") ||
+		pr=$(maestro_pr create --base "$base" --head "$branch" --title "$title (do not merge)" --body-file "$tmp/body") ||
 			die 1 "can't open the PR"
 	fi
 	pr=$(tail -n1 <<<"$pr")
