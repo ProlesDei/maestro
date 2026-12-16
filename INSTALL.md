@@ -129,6 +129,8 @@ Call each skill by name: `/maestro-planner` in Claude Code, `$maestro-planner` i
 
 Merged worktrees, branches and QA evidence pile up across a swarm. Run `maestro-prune --safe-only` on a schedule, daily say, from your own scheduler or by hand: it removes only what is merged and idle. Run `maestro-planner board` on the same schedule: it lifts holds whose fact came true and finishes splits and drops that waited on another session.
 
+Teams can record [verification paths](skills/maestro-qa-lead/references/test-a-pr.md#verification-paths) for QA in `docs/maestro/verification/`. Create the directory when you keep your first path.
+
 ## Update
 
 On a new branch, run:

@@ -82,6 +82,8 @@ for f in files:
 sys.exit(bad)
 EOF
 
+bash skills/maestro-qa-lead/scripts/check-paths.sh || bad "verification paths"
+bash tests/verification-paths.sh || bad "tests/verification-paths.sh"
 bash tests/scripts.sh || bad "tests/scripts.sh"
 bash tests/preflight.sh || bad "tests/preflight.sh"
 out=$(bash tests/pr-body-lint.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/pr-body-lint.sh; }
