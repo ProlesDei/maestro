@@ -129,6 +129,8 @@ if [[ -n $dry ]]; then
 	echo "${cmd[*]}"
 	exit 0
 fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
+release_url=$(post_release_url)
 out=$("${cmd[@]}" 2>&1) || true
 out=${out//$'\n'/ }
 view=$(gh pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
@@ -136,3 +138,4 @@ view=$(gh pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh coul
 merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"
 echo "$merge"
+post_release_report "$release_url"
