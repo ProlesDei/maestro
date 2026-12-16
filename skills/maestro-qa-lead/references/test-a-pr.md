@@ -25,6 +25,8 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 5. Test in `R`. Treat `merged=conflict` as a fail with `not tested: conflicts with <main> at <G>`.
 6. Read the agent notes on remote main or, if it has none, from the main checkout. Use them for the production build, startup, checks and critical flows. If they say there is no app (a library or CLI), prove each criterion with the commands they name and skip starting an app and the browser. If you can't tell how to run the app or show a change works, escalate as Phase D step 8 says.
 
+   Look on the tested base `G` under `docs/maestro/verification/*.md` for a path whose heading names the feature or area under test. Use its steps to prove the matching criteria in the current plan, under the same sandbox and evidence rules. If a path is missing or stale, derive the proof as usual.
+
    Check the outside steps this test needs as **maestro-working-principles** says. If one is missing, skip the work that needs it and escalate as Phase D step 8 says. Name the step and ask "take it, then send QA again?".
 
 ## Phase B: Plan by risk
@@ -101,4 +103,17 @@ Steps 1 to 4 merge a ticket's PR: on a ticket, read [ticket.md](ticket.md#phase-
 
 5. When prep wrote `C/prep.txt`, log the run before Phase E step 4's post, which warns when its row is missing, with [stat.sh](../../maestro-working-principles/scripts/stat.sh) `qa C/prep.txt`, the verdict (`pass`, `fail`, `blocked` or `refused`), tier, route (`none` with no ticket), effort, the count of failed items, `blockers_new=<n> blockers_carried=<n>`, the failed items no earlier `Kickback: QA fail` named, and those one did; `phases=prep:<s>,passes:<s>,gates:<s>,post:<s>`, the seconds each took by `date +%s` (stat.sh says what each covers); and `tokens=<n>`, `tool_calls=<n>` and `subagents=<n>` when your harness shows them. It only measures, and its failure stops nothing. Release your claim if you still hold it. Remove each worktree and temp folder you made, including `C` and any fresh clone. After a merge, also delete the PR's `maestro-shots/<branch>` branch from the remote if there is one, and remove the engineer's worktree for the branch if it is on this box, keeping and naming it in your reply if the **maestro-working-principles** check finds ignored files outside the rebuildable folders. Remove each without force; one git refuses for changes stays, emptied of its rebuildable folders as **maestro-working-principles** says, and you name it in the reply.
 
-Under `Answer:`, give the tier, one line per criterion, steps for each failure, the comment id, the merge commit or why there is none, and any worktree left behind. Use `Next:` to name who acts and what they do. After a merge, use `maestro-planner follow-ups <id>` when `New tickets:` or review's `Follow-ups:` has items, else `none`.
+Under `Answer:`, give the tier, one line per criterion, steps for each failure, the comment id, the merge commit or why there is none, and any worktree left behind. After a fresh QA pass on an area with no matching path, offer the team a filename and a draft [verification path](#verification-paths) under `Answer:`. Use only steps you ran and results you saw. Leave saving the file to the team. Use `Next:` to name who acts and what they do. After a merge, use `maestro-planner follow-ups <id>` when `New tickets:` or review's `Follow-ups:` has items, else `none`.
+
+## Verification paths
+
+Teams can keep one Markdown file per feature or area in `docs/maestro/verification/`. Use four nonblank lines in this order, with one value per line. For example, `search.md` could contain the following.
+
+```text
+# Search
+Reach: Seed a record named Sample in the private test store and open Search.
+Run: Enter Sample and submit the search.
+Expect: The results include the seeded record named Sample.
+```
+
+Run [check-paths.sh](../scripts/check-paths.sh) with bash from the repo root to check every path.
