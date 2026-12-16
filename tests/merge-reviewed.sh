@@ -3,8 +3,8 @@ set -euo pipefail
 scripts=$(cd "$(dirname "$0")/../skills/maestro-qa-lead/scripts" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset MAESTRO_GH_MODE
 export fixture="$tmp/gh" PATH="$tmp/bin:$PATH"
+export MAESTRO_GH_MODE=graphql
 mkdir "$fixture" "$tmp/bin"
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -66,8 +66,9 @@ reply() {
 }
 start() {
     reset_fixture "$@"
-    reply 'api graphql -f query=query { viewer { login } }'
+    reply "api graphql -f query=query { viewer { login } }" '{"data":{"viewer":{"login":"reviewer"}}}'
 }
+unset MAESTRO_GH_MODE
 fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
 view="pr view 1 --json $fields"
 open() {
