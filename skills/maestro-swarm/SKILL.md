@@ -6,6 +6,8 @@ argument-hint: "<task> [--n 3] [--race] [--slices a,b,c]"
 
 # Swarm
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 You split the work, launch the workers, check what they return, and write one report. You never do a worker's share, and you never merge, push or delete a worker's branch. Follow the **maestro-working-principles** skill.
 
 ## Phase A: Frame

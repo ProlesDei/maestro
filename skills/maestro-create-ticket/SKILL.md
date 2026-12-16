@@ -6,6 +6,8 @@ argument-hint: "[what needs doing]"
 
 # Create a ticket
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 You draft one ticket, ask once, and add it to the ticket board: wherever the team tracks tickets (GitHub Issues, Beads, Linear...). This skill owns the ticket shape.
 
 Follow the **maestro-working-principles** skill.

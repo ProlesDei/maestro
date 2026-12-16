@@ -99,7 +99,7 @@ The skills read your repo's `AGENTS.md` or `CLAUDE.md` for what's specific to yo
 - **Base branch**, if PRs target an integration branch rather than the default branch: a line `Base branch: development`. Review, QA, prune and the merge gate then use it as the main branch.
 - **Post-release check** (optional). Add `Post-release check: <URL>` to the same agent notes. Use a read-only HTTP or HTTPS health endpoint that needs no credentials. After a confirmed merge, Maestro sends one GET with a 15-second timeout. Only a 2xx response passes. The merge report flags failures for the owner. Maestro never reverts the merge. Leave the line out to skip the request.
 - **Regenerable files**: ignored files a finished worktree may lose, such as build outputs and copied env files.
-- **Harness branch prefixes**: the branch prefixes your tools give the worktrees they make, such as `claude/`, `codex/` or `t3/`, so `maestro-prune` cleans merged ones.
+- **Harness branch prefixes**: list existing prefixes so `maestro-prune` can clean up merged branches. Use neutral names for new branches.
 - **Outside steps**: anything a person must do first, such as a VPN, a login or a feature flag.
 - **Sensitive paths**: code that needs a closer look, such as auth, billing or migrations.
 - **Critical flows**: the user journeys QA always checks.
@@ -116,6 +116,10 @@ Maestro's sessions never stop to ask. In T3, set each session to Full access. Ou
 |---|---|
 | Claude Code | `"permissions": {"defaultMode": "bypassPermissions"}` in `~/.claude/settings.json`, or `--dangerously-skip-permissions`. A repo's `.claude/settings.json` can't turn it on. |
 | Codex | `approval_policy = "never"` and `sandbox_mode = "danger-full-access"` in `~/.codex/config.toml`. Both are needed. |
+
+## Turn off automatic attribution
+
+Disable automatic credits in each tool that commits or opens PRs. In Claude Code settings, set `"attribution": {"commit": "", "pr": "", "sessionUrl": false}` to omit commit trailers, PR credits and session links. On older versions without `attribution`, set `"includeCoAuthoredBy": false`. Check Git templates and hooks for automatic AI trailers and inspect `git log -1 --format=%B` before pushing.
 
 ## Run it
 

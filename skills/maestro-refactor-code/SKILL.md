@@ -6,6 +6,8 @@ argument-hint: "<what to refactor and why>"
 
 # Refactor code
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 You change the code's shape, never what it does, and hand back small commits with proof that behaviour held. The pin tests you write are scaffolding: they never ship. Follow the **maestro-working-principles** skill for the session rules.
 
 ## Phase A: Name the problem

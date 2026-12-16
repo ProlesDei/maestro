@@ -327,7 +327,7 @@ if [ -n "$qa" ]; then
 	# hook is a check, and the session runs the checks.
 	ident=()
 	{ git -C "$R" var GIT_AUTHOR_IDENT && git -C "$R" var GIT_COMMITTER_IDENT; } >/dev/null 2>&1 ||
-		ident=(-c user.name=maestro-qa -c user.email=maestro-qa@localhost)
+		ident=(-c user.name=Test -c user.email=test)
 	if ! err=$(git -C "$R" "${ident[@]}" -c commit.gpgsign=false -c core.hooksPath=/dev/null \
 		merge -q --ff --no-edit "$G" 2>&1); then
 		# Only a merge git stopped half way is a conflict.

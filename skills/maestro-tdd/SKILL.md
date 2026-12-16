@@ -5,6 +5,8 @@ description: "Write a failing test, make it pass, and prove it catches the chang
 
 # Test first, then change
 
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+
 Turn the behaviour you want into a test that fails before your change and passes after it. You hand back the test, its runs and the commits, and you never write a test that only looks like it covers the change. Maestro writes no tests unless a person asks for them. No one asked? Stop, and build the change as the **maestro-software-engineer** skill says.
 
 ## Phase A: Name the behaviour

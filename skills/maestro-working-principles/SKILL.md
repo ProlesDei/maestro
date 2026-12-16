@@ -7,6 +7,10 @@ description: "Use a worktree, keep ticket status current, commit, open PRs and c
 
 Work in your own worktree, make small checked commits, and open a PR for review and QA. The agent notes are the repo's `AGENTS.md` or `CLAUDE.md`, or its README and build files if neither exists. Use the main branch the main checkout's agent notes name in a line `Base branch: <branch>`, for a project whose PRs target an integration branch such as `development`, else the remote's default branch, else `main`; [scripts/base-branch.sh](scripts/base-branch.sh) prints the declared one. If git has no local record of the remote's default branch, ask the remote. Check the branch exists before using it.
 
+## No AI attribution
+
+Never credit AI in anything you make. Keep AI `Co-Authored-By:` trailers, “Generated with/by” lines, “AI-generated” labels, model names, agent or bot signatures and emoji tags out of commits, PR titles and bodies, issues, comments and reviews. Never mark branches, refs, tags, labels or files as AI work. Turn off automatic credits and check the final text before you push or post.
+
 ## Session rules
 
 - **Preflight.** Planner, software engineer, QA lead, code reviewer and designer run [scripts/preflight.sh](scripts/preflight.sh) once at the start. Pass warnings on in your reply. Stop only on a nonzero exit.
