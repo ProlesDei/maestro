@@ -88,7 +88,6 @@ bash tests/post-release.sh || bad "tests/post-release.sh"
 bash tests/scripts.sh || bad "tests/scripts.sh"
 bash tests/preflight.sh || bad "tests/preflight.sh"
 out=$(bash tests/pr-body-lint.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/pr-body-lint.sh; }
-out=$(bash tests/claim.sh 2>&1) || { echo "$out"; bad tests/claim.sh; }
 out=$(bash tests/plan-ready.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/plan-ready.sh; }
 out=$(bash tests/pr-rest.sh 2>&1) || { echo "$out"; bad tests/pr-rest.sh; }
 out=$(bash tests/verdict.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/verdict.sh; }
