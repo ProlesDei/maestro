@@ -11,6 +11,10 @@ Maestro ships 18 skills. Each has the `maestro-` prefix, so none clashes with a 
 
 The skills live here in `skills/`. [INSTALL.md](../INSTALL.md) says how a team installs them and where its own skills go.
 
-A skill only a person starts needs `disable-model-invocation: true` in its frontmatter and `agents/openai.yaml` with `policy.allow_implicit_invocation: false`.
-
 See [maestro-create-edit-skill](maestro-create-edit-skill/SKILL.md) for the skill format.
+
+## Orchestrating workers
+
+People and agents can load any skill. An orchestrator can send `/maestro-<name>` to a Claude Code session or ask a worker to load the skill. For example, send `/maestro-planner split T-12` or “Load maestro-planner and split T-12.”
+
+Loading a skill grants no approval. Ask the owner before changing their goals, spending money, speaking for them, approving a design or taking a step that's hard to undo. These choices commit the owner or depend on their judgment. Follow [the owner’s decision rules](maestro-chief-of-staff/SKILL.md#whose-call), including standing approvals and review of dependency, CI, hook and agent setting changes. Keep all claim, cleanup and merge checks.

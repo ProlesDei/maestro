@@ -2,7 +2,6 @@
 name: maestro-create-edit-skill
 description: "Create, edit, rename or retire a skill so Claude Code and Codex both find it and a person can keep it up. Use for /maestro-create-edit-skill, 'add a skill', 'write a SKILL.md', 'this skill never triggers', 'this skill triggers too often', or when you change a skill's description. Not for using a skill, or for code and docs that are not skills."
 argument-hint: "[what the skill should do, or its name]"
-disable-model-invocation: true
 ---
 
 # Create or edit a skill
@@ -20,7 +19,7 @@ A skill is a folder with a `SKILL.md`. A harness reads only `name` and `descript
 
 1. Set `name` to the folder name.
 2. Write `description` on one line, in double quotes, 1024 characters at most: what it does, verb first; when to use it (the slash command, two or three phrases a user says, the moment it applies); then `Not for ...`.
-3. For a command only a person starts, add `argument-hint: "<args>"` and `disable-model-invocation: true`, and write `agents/openai.yaml` with `policy:` / `allow_implicit_invocation: false` so Codex never starts it.
+3. If the skill takes arguments, add `argument-hint: "<args>"`. Let people and agents load it. Name any steps that need owner approval in the body.
 
 ## Phase C: Write the body
 

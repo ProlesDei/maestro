@@ -1,8 +1,7 @@
 ---
 name: maestro-create-ticket
-description: "Adds one ticket to the team's ticket board, after asking once for what it can't infer. Use for /maestro-create-ticket, 'make a ticket for this', 'add this to the board', or when work has no ticket yet."
+description: "Adds one ticket to the team's ticket board, after asking once for what it can't infer. Use for /maestro-create-ticket, 'make a ticket for this' or 'add this to the board'."
 argument-hint: "[what needs doing]"
-disable-model-invocation: true
 ---
 
 # Create a ticket

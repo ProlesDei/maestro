@@ -1,8 +1,7 @@
 ---
 name: maestro-chief-of-staff
-description: "Thinks as the Maestro chief of staff inside the repo while a swarm of agents works: checks a report against the board, groups blocks by cause, weighs a call or gives a second opinion, drafts the Answer: texts and the owner's next card, and hands back checked facts and the messages to send. Use for /maestro-chief-of-staff, 'what changed since Monday', 'triage the blocked tickets', 'is the planner's report right', 'second opinion on T-12', 'audit this dependency', 'should we do X or Y', or when a chief of staff session or a planner job starts it. Not for planning or splitting tickets (maestro-planner)."
+description: "Thinks as the Maestro chief of staff inside the repo while a swarm of agents works: checks a report against the board, groups blocks by cause, weighs a call or gives a second opinion, drafts the Answer: texts and the owner's next card, and hands back checked facts and the messages to send. Use for /maestro-chief-of-staff, 'what changed since Monday', 'triage the blocked tickets', 'is the planner's report right', 'second opinion on T-12', 'weigh the risks of this dependency for the owner', or when a chief of staff session or a planner job starts it. Not for planning or splitting tickets (maestro-planner)."
 argument-hint: "<question | call to weigh | ticket id | since <time>>"
-disable-model-invocation: true
 ---
 
 # Chief of staff, in the repo
@@ -43,7 +42,7 @@ The first of these that fits owns the call. An ask that starts `for the planner:
 - Lead with a Mermaid diagram when the answer shows a flow, a dep chain or blocks grouped by cause.
 - Counts first, then at most 5 exceptions, ranked by the work waiting on each, and how many more there are. Never list every ticket.
 - One owner's card: the decision that frees the most work. List the rest of the owner's calls one line each, ranked, so they reach the owner one at a time.
-- The planner posts each `Answer:` text and moves its ticket; the chief of staff only sends requests to the planner, each `Answer:` as its own Send line, `maestro-planner rule <id>: <the Answer text>`. When the owner runs you, give each Send line as the exact call the owner runs once they approve it (`/maestro-planner rule <id>: ...`); you can't start it. Picks on `up:` lines from a plan that made no ticket go on one Send line: the plan call as given, plus `; chief of staff ruled: <pick>` per pick. While an owner's call from the same plan waits, put your picks into each card option's plan call instead. Likewise, for a ticket a card names, send no Send line: put your picks and `Answer:` texts into each option's rule decision. Join several rulings for one id into one Send line.
+- The planner posts each `Answer:` text and moves its ticket; the chief of staff only sends requests to the planner, each `Answer:` as its own Send line, `maestro-planner rule <id>: <the Answer text>`. When the owner runs you, return each Send line as `/maestro-planner rule <id>: ...`. The owner or orchestrator may run it after the owner approves it. Picks on `up:` lines from a plan that made no ticket go on one Send line: the plan call as given, plus `; chief of staff ruled: <pick>` per pick. While an owner's call from the same plan waits, put your picks into each card option's plan call instead. Likewise, for a ticket a card names, send no Send line: put your picks and `Answer:` texts into each option's rule decision. Join several rulings for one id into one Send line.
 - Plain words, no raw logs or diffs. Give a PR's full URL whenever you name it. Numbers come from the ticket board or the PR, never a guess.
 
 ```text

@@ -45,6 +45,7 @@ for f in files:
             print(f'FAIL {f}: missing link {target}'); bad = 1
         elif anchor and full.endswith('.md') and anchor not in anchors(full):
             print(f'FAIL {f}: missing anchor {target}'); bad = 1
+with_args = set()
 for d in sorted(os.listdir('skills')):
     skill = os.path.join('skills', d, 'SKILL.md')
     if not os.path.isfile(skill):
@@ -53,28 +54,31 @@ for d in sorted(os.listdir('skills')):
     if not d.startswith('maestro-') or f'name: {d}\n' not in head:
         print(f'FAIL {skill}: name must be {d} and start with maestro-'); bad = 1
     yaml = os.path.join('skills', d, 'agents', 'openai.yaml')
-    manual = 'disable-model-invocation: true' in head
-    implicit_off = os.path.isfile(yaml) and 'allow_implicit_invocation: false' in open(yaml).read()
-    if manual != implicit_off:
-        print(f'FAIL {skill}: disable-model-invocation and openai.yaml allow_implicit_invocation disagree'); bad = 1
-manual = {d for d in os.listdir('skills') if os.path.isfile(os.path.join('skills', d, 'SKILL.md')) and 'disable-model-invocation: true' in open(os.path.join('skills', d, 'SKILL.md'), encoding='utf-8').read().split('---')[1]}
+    if re.search(r"""^\s*['"]?disable-model-invocation['"]?\s*:""", head, re.M):
+        print(f'FAIL {skill}: omit disable-model-invocation so agents can load the skill'); bad = 1
+    if os.path.isfile(yaml) and re.search(r'allow_implicit_invocation\s*:\s*false\b', open(yaml).read(), re.M | re.I):
+        print(f'FAIL {yaml}: allow Codex to load the skill'); bad = 1
+    if 'argument-hint:' in head:
+        with_args.add(d)
+if not bad:
+    print('ok: all Maestro skills allow agent invocation')
 for f in files:
     if not f.startswith('skills/') or f == 'skills/README.md':
         continue
     text = open(f, encoding='utf-8').read()
     own = f.split('/')[1]
-    for name in sorted(set(re.findall(r'\*\*(maestro-[a-z-]+)\*\*', text)) & manual - {own}):
+    for name in sorted(set(re.findall(r'\*\*(maestro-[a-z-]+)\*\*', text)) & with_args - {own}):
         if not re.search(r'\]\([^)]*' + re.escape(name) + r'/', text):
-            print(f'FAIL {f}: names manual-only {name} without a link into its folder'); bad = 1
+            print(f'FAIL {f}: names {name} without a link into its folder'); bad = 1
 call = re.compile(r'\b(?:start|run|invoke|launch|call|spawn)s?\s+(?:a |an |the )?[`*/$]*(maestro-[a-z-]+)', re.I)
 for f in files:
     if not f.startswith('skills/') or f == 'skills/README.md':
         continue
     own = f.split('/')[1]
     for i, line in enumerate(open(f, encoding='utf-8'), 1):
-        for name in sorted({m.group(1) for m in call.finditer(line)} & manual - {own}):
+        for name in sorted({m.group(1) for m in call.finditer(line)} & with_args - {own}):
             if not re.search(r'\]\([^)]*' + re.escape(name) + r'/SKILL\.md', line):
-                print(f'FAIL {f}:{i}: tells agents to start {name}, which only a person can start; link its SKILL.md to read and follow'); bad = 1
+                print(f'FAIL {f}:{i}: calls {name} without a link to its SKILL.md'); bad = 1
 sys.exit(bad)
 EOF
 

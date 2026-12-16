@@ -2,7 +2,6 @@
 name: maestro-refactor-code
 description: "Change the shape of code without changing what it does, in small named steps checked against throwaway tests that pin today's behaviour, deleted before the PR. Use for /maestro-refactor-code, 'refactor X', 'restructure this module', 'split this file', or before a change the current shape blocks. Not for a bug fix or feature (the maestro-software-engineer skill) or removing unused code across a repo (the maestro-prune skill)."
 argument-hint: "<what to refactor and why>"
-disable-model-invocation: true
 ---
 
 # Refactor code

@@ -1,8 +1,7 @@
 ---
 name: maestro-planner
-description: "The product owner: turn a goal into a spec and ordered, testable tickets; split, rewrite, merge, reprioritize, park or drop tickets; carry out a ruling; check a plan; fix what keeps tickets from running in parallel; or answer a code question a plan depends on. Use for /maestro-planner, 'plan this feature', 'split T-12', 'rule on T-12', 'check this plan', 'why is so little running', or 'how big is this change'."
+description: "The product owner: turn a goal into a spec and ordered, testable tickets; split, rewrite, merge, reprioritize, park or drop tickets; carry out a ruling; check a plan; fix what keeps tickets from running in parallel; or answer a code question a plan depends on. Use for /maestro-planner, 'plan this feature', 'split T-12', 'rule on T-12', 'check this plan', 'why is so little running', or 'size this plan'."
 argument-hint: "<goal | ticket id | rule <id>: <decision> | follow-ups <id> | plan to check | board | question>"
-disable-model-invocation: true
 ---
 
 # Work for the planner

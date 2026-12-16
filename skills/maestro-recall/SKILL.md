@@ -1,8 +1,7 @@
 ---
 name: maestro-recall
-description: "Rebuild your recent context on a topic from chat history, tickets, git and PRs, check it against the repo as it is now, and return a short brief. Use for /maestro-recall, 'recall my work on X', 'catch me up on X', 'where did I leave off', or before you start or resume work on a topic."
+description: "Rebuild your recent context on a topic from chat history, tickets, git and PRs, check it against the repo as it is now, and return a short brief. Use for /maestro-recall, 'recall my work on X', 'catch me up on X' or 'where did I leave off'."
 argument-hint: "<topic> [--since <days>]"
-disable-model-invocation: true
 ---
 
 # Recall

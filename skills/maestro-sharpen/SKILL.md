@@ -1,8 +1,7 @@
 ---
 name: maestro-sharpen
-description: "Rewrite a prompt into the brief a top expert would hand a capable agent: the goal and why, what's settled, the limits, what to read and the proof of done, with the steps left to the agent. Hands it back without doing the task. Use for /maestro-sharpen, 'sharpen this prompt', 'this prompt is too much', or before you send a prompt or brief to another agent. Not for doing the task, or for tightening a doc's wording: the maestro-technical-writing skill owns that."
+description: "Rewrite a prompt into the brief a top expert would hand a capable agent: the goal and why, what's settled, the limits, what to read and the proof of done, with the steps left to the agent. Hands it back without doing the task. Use for /maestro-sharpen, 'sharpen this prompt' or 'tighten this agent brief'. Not for doing the task, or for tightening a doc's wording: the maestro-technical-writing skill owns that."
 argument-hint: "<the prompt, or a path to it>"
-disable-model-invocation: true
 ---
 
 # Sharpen a prompt
