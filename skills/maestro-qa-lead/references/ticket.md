@@ -43,3 +43,56 @@ For direct QA, fail a broken requested outcome, a required check that fails in `
    M=$("$SKILL_DIR/scripts/merge-reviewed.sh" <n> "$H" "$main" "$G")
    ```
 4. Each other exit names its reason on stderr. Exit 7: make the same checks and the same merge by hand, as **Off GitHub** in **maestro-working-principles** says. Exit 3, main moved and touched the PR's files: return to step 2 within its retry limit. Exit 1, the PR changed: if it now shows merged, escalate as Phase A step 2 says for a merged PR; if its head is no longer `H`, do as step 1 says; if it closed or its base changed, do as Phase A step 3 says. For an untested merge from step 3 that fails or can't be tested, post `Escalation: QA at <H>: merge <M>: <reason>` with a last line `Blocked-from: in_review`, do step 5 and reply `test: blocked`. Exit 6, gh or git couldn't read the state: reread the PR and go on as step 1 says, or as Phase A step 2 says if it shows merged; after a second exit 6, post `Escalation: QA at <H>: merge: <the reason>` with a last line `Blocked-from: in_review`, do step 5 and reply `test: blocked`. Exit 5 with `required checks red: <names>`: a PR's check run, and any rerun of it, tests `H` merged with main as main stood when it ran; only a new push makes a fresh one. Take the first that fits. (1) Main's latest run of those checks is red too, or main has no run of them, is still at `G`, and Phase D step 5 found them red the same way there: keep your pass, leave the ticket in `in_review`, post `New tickets: urgent: required check <names> red on <main>` on the ticket unless an open ticket covers it, do step 5 and reply `Next: maestro-qa-lead <id> after <UTC time 30 minutes from now, as 2026-11-25T16:20Z>`, plus `Next: maestro-planner follow-ups <id>` on the run that posted the note; once the pass is over a day old, escalate as `Escalation: QA at <H>: merge: required check <names> red on <main>` with a last line `Blocked-from: in_review` instead. (2) GitHub shows the failed run at `H` on its first attempt and can rerun it: rerun its failed jobs once, keep your pass, do step 5 and reply `Next: maestro-qa-lead <id> after <UTC time 15 minutes from now, as 2026-11-25T16:20Z>`. (3) An earlier `Kickback: QA fail`, at any sha, `H` included, named the same check and you haven't posted `required check <names> red again` at `H`: post `Escalation: QA at <H>: required check <names> red again` with a last line `Blocked-from: in_review`, do step 5 and reply `test: blocked`. (4) Else post `Kickback: QA fail at <H> (PR <url>), tier <n>, on <main> at <G>: required check <names> red: read its failed log, merge <main>, and push a new commit (an empty one if the merge brings nothing) so CI runs fresh`, send the ticket back and do step 5; the engineer fixes it, not the owner. Exit 5 with only `required checks pending: <names>`: CI hasn't finished on `H`, so keep your pass, leave the ticket in `in_review`, do step 5 and reply `Next: maestro-qa-lead <id> after <UTC time 15 minutes from now, as 2026-11-25T16:20Z>`; the next run reuses the pass as Phase A step 4 says. Once those checks have been pending over 2 hours (GitHub shows when the run started), treat it as a second exit 5 below, with `outside step: required checks <names> never finished`. Any other exit 5, not merged: run step 3 once more, since a dropped connection looks the same; on a second exit 5 (gh refused, only queued it or turned on auto-merge; the script turns auto-merge off so GitHub never merges a later push no one tested): skip the move to `done` and post `Escalation: QA at <H>: merge: <the reason>`, saying first if it printed `auto-merge off: false`, with `outside step: <the repo setting that stopped it, such as a merge queue, required checks or the up-to-date rule>: repo owner: owner's call` and a last line `Blocked-from: in_review`, then go to step 5; the reply opens `test: blocked`. Never try another merge method.
+
+### Merge states
+
+Ticketed QA calls [merge-reviewed.sh](../scripts/merge-reviewed.sh) with the head `H` and base commit `G` it tested. QA checks the review basis, claim and ticket state before the call. The script reads Git and the PR, including required checks after a refused merge. It does not read verdict comments. With no ticket, QA leaves the PR for a person or the chief of staff to run [merge-gate.sh](../scripts/merge-gate.sh). That separate entry point checks trusted review and QA verdicts at the current head (review alone for a spec) and later stop notes before it attempts a head-matched merge.
+
+| State | Condition | Next state or exit |
+|---|---|---|
+| Start | Wrong argument count or invalid PR, head, base name (empty) or tested SHA | 2, correct the call |
+| Start | Off GitHub or missing gh | 7, manual checks |
+| Start | Arguments and host check pass | Read PR |
+| Read PR | gh fails | 6, reread |
+| Read PR | Head, target branch, open state or fork status differs | 1, stop |
+| Read PR | Open PR matches QA | Read remote base |
+| Read remote base | Git cannot read origin | 6, reread |
+| Read remote base | Base disappeared, history diverged, comparison failed or changed paths overlap | 3, recheck base |
+| Read remote base | Base equals G or advanced with disjoint changes | Attempt merge at H |
+| Attempt merge | gh reports success or failure | Reread PR in either case |
+| Reread PR | gh fails | 6, state unknown |
+| Reread PR | Head, target or fork differs, or PR closed without merging | 1, stop |
+| Reread PR | Still open and matches QA | Try to disable auto-merge, reread its setting and read required checks |
+| Read checks | Failed or cancelled checks, pending checks, or no usable check result | 5, report refusal and auto-merge status. Report red and pending check names when available. Follow step 4 above |
+| Reread PR | Merged at H on the expected branch | Read merge commit M |
+| Read merge commit | Missing or invalid SHA | 6, state unknown |
+| Read merge commit | Valid SHA | Print M and fetch its first parent |
+| Read parent | Fetch or parent lookup fails | 6, merged but parent unknown |
+| Read parent | First parent differs from G, even if base matched before the attempt | 4, test M |
+| Read parent | First parent equals G | 0, done |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Start
+    Start --> Usage: invalid arguments (2)
+    Start --> Manual: off GitHub (7)
+    Start --> ReadPR: valid call
+    ReadPR --> Unknown: unreadable (6)
+    ReadPR --> Stop: changed (1)
+    ReadPR --> ReadBase: open and matches QA
+    ReadBase --> Unknown: remote read failed (6)
+    ReadBase --> Recheck: gone, incomparable or overlap (3)
+    ReadBase --> Attempt: unchanged or disjoint
+    Attempt --> Reread: merge at H returned
+    Reread --> Unknown: unreadable (6)
+    Reread --> Stop: changed (1)
+    Reread --> DisableAuto: still open at H
+    DisableAuto --> ReadChecks: attempted
+    ReadChecks --> Refused: report checks and auto-merge (5)
+    Reread --> ReadCommit: merged and matches QA
+    ReadCommit --> Unknown: missing SHA (6)
+    ReadCommit --> ReadParent: print M
+    ReadParent --> Unknown: unreadable (6)
+    ReadParent --> Retest: first parent differs from G (4)
+    ReadParent --> Done: first parent equals G (0)
+```
