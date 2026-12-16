@@ -1,8 +1,7 @@
 ---
 name: maestro-qa-lead
-description: "Test a PR in the running app and merge it on a pass. Use for /maestro-qa-lead, 'QA PR 12', a low-risk handoff, a reviewed PR, or a second look at a QA finding. Not for code review (maestro-code-review), proving your own work (maestro-prove-complete), or fixing a failure."
+description: "Test a PR in the running app and merge it on a pass. Use for /maestro-qa-lead, 'QA PR 12', a request to test a low-risk handoff or reviewed PR, or a second look at a QA finding. Not for code review (maestro-code-review), proving your own work (maestro-prove-complete), or fixing a failure."
 argument-hint: "<PR | ticket id | what the QA lead wants>"
-disable-model-invocation: true
 ---
 
 # Work for the QA lead

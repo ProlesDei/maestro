@@ -2,7 +2,6 @@
 name: maestro-prune
 description: "Clean up a repo's workspace: stale worktrees, merged branches, dependency and build folders, temp files and folders, and Maestro leftovers, each with proof that nothing is lost, asking before anything that costs work to get back. Removes unused code only when there is nothing else to clean, or with --code. --safe-only runs one script that reads no board; a person or the outer layer schedules it. Use for /maestro-prune, 'clean up worktrees', 'free up disk space', 'delete merged branches', 'remove node_modules', or 'prune this repo'. Not for reshaping code that is still used (maestro-refactor-code) or cleaning up after your own change (maestro-working-principles)."
 argument-hint: "[--dry-run] [--safe-only] [--code [path]]"
-disable-model-invocation: true
 ---
 
 # Prune
