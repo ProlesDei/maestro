@@ -58,7 +58,7 @@ why=$(jq -r --arg main "$main" '[
 	if .state != "OPEN" then "state \(.state)" else empty end,
 	if .baseRefName != $main then "base \(.baseRefName) isn'"'"'t \($main)" else empty end,
 	if .isCrossRepository then "fork" else empty end] | join(", ")' <<<"$view")
-[[ -z $why ]] || die 1 "PR $pr: $why"
+[[ -z $why ]] || die 1 "action=stop: PR $pr: $why"
 me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
 comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 firsts=$(jq -r --arg me "$me" \
@@ -101,15 +101,15 @@ done <<<"$firsts"
 # with --spec) both came after it, as the latest verdict of each kind is
 # the one that counts: a failure is undone only by a newer pass.
 ((stop_n == 0 || (stop_n < rv_n && (spec || stop_n < qa_n)))) ||
-	die 1 "a later note at head $head stops the merge: ${stop:0:80}"
+	die 1 "action=stop: a later note at head $head stops the merge: ${stop:0:80}"
 [[ $(sha_after "$rv" "review: go at ") == "$head" || $(sha_after "$rv" "rereview: pass at ") == "$head" ]] ||
-	die 1 "no review GO at head $head; review's latest verdict: ${rv:-none}"
+	die 1 "action=review: no review GO at head $head; review's latest verdict: ${rv:-none}"
 if [[ -n $spec ]]; then
 	re='\), tier 0(,|$)'
-	[[ $rv =~ $re ]] || die 1 "--spec needs review's GO at tier 0: ${rv:0:80}"
+	[[ $rv =~ $re ]] || die 1 "action=review: --spec needs review's GO at tier 0: ${rv:0:80}"
 else
 	[[ $(sha_after "$qa" "qa: pass at ") == "$head" ]] ||
-		die 1 "no QA pass at head $head; QA's latest verdict: ${qa:-none}"
+		die 1 "action=qa: no QA pass at head $head; QA's latest verdict: ${qa:-none}"
 fi
 # Each review or QA Escalation: an old one with no Reason: line warns;
 # the latest one that lists Follow-ups prints them for whoever merges.
