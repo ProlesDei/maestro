@@ -73,12 +73,13 @@ if [ -z "$run" ]; then
 	run=shots-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
 fi
 
-command -v jq >/dev/null 2>&1 || die 1 "needs jq on PATH"
 if ! command -v playwright-cli >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
 	echo "run=$run"
 	echo "stop=no browser"
-	exit 4
+	command -v playwright-cli >/dev/null 2>&1 || die 4 "playwright-cli missing. Install with npm install -g @playwright/cli"
+	die 4 "needs node on PATH"
 fi
+command -v jq >/dev/null 2>&1 || die 1 "needs jq on PATH"
 
 # Pages: URLs pass through; local files are served from their one folder.
 # Under --motion, a #<cue> after a page names the motion to play.

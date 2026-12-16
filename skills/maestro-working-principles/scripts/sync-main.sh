@@ -9,6 +9,7 @@ error_line() { printf 'error=%s\n' "$(printf '%s\n' "$1" | grep -m1 .)"; }
 
 if ! { [[ $# == 1 ]] && git check-ref-format "refs/heads/$1"; }; then die 2 'usage: sync-main.sh <main>'; fi
 main=$1
+scripts=$(cd "$(dirname "$0")" && pwd -P)
 top=$(git rev-parse --show-toplevel) || die 1 not_a_worktree
 cd "$top"
 git_dir=$(git rev-parse --absolute-git-dir)
@@ -20,6 +21,10 @@ done
 GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags --recurse-submodules=no --refmap= origin "refs/heads/$main" || die 1 fetch_failed
 sha=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
 printf 'main=%s\n' "$sha"
+if ! issue=$(bash "$scripts/check-main.sh" "$main" "$sha" --fetch); then
+	[[ -n $issue ]] || die 1 'cannot verify main history'
+	die 3 "$issue"
+fi
 if git merge-base --is-ancestor "$sha" HEAD; then
 	echo result=up_to_date
 	exit 0
