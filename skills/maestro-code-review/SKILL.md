@@ -131,3 +131,7 @@ Skeptic: short inline | full inline | fresh session
 ```
 
 **Reply:** the report above, then any `ask-user` questions, then `Next:` on a ticket: `maestro-qa-lead <id>` after a GO or `Rereview: pass`, `maestro-software-engineer <id>` after a Kickback or a `Rereview:` with blockers, `maestro-chief-of-staff <id>` after an Escalation, else `none`.
+
+## Recurring blockers
+
+When blockers look familiar across PRs, run `bash <skill-dir>/scripts/repeat-findings.sh [days]` from the repo (default 30 days). The [report](scripts/repeat-findings.sh) ranks the top ten patterns by distinct PR count. It matches invariant text, then sweep text when the invariant is missing, then the file and finding class or description. For a recurring group, check the linked findings and trace the copied example. Have the author fix the source example. Propose a ticket for a lint, test or script that catches the next copy. Leave filing the ticket to the owner.
