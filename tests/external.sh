@@ -88,3 +88,29 @@ echo broken >"$scripts/workflow"
 refuse "$scripts/preflight.sh"
 refuse "$qa/merge-gate.sh" 3
 echo 'ok: scripted and manual merges refused before forge access'
+
+git init -q --bare "$tmp/mirror.git"
+git init -q --bare "$tmp/publish.git"
+git config --add remote.origin.url "$tmp/mirror.git"
+git config remote.origin.pushurl "$tmp/publish.git"
+multiple=$tmp/multiple
+bash "$repo/install.sh" --home "$multiple" --external >/dev/null
+check=$multiple/skills/maestro-working-principles/scripts/preflight.sh
+[[ $(bash "$check") == workflow=external ]]
+git config --unset remote.origin.url 'mirror[.]git$'
+git config remote.origin.pushurl "$tmp/mirror.git"
+git config --add remote.origin.pushurl "$tmp/publish.git"
+refuse "$check"
+git config --unset-all remote.origin.pushurl
+echo 'ok: moving a fetch URL to the push list invalidates the install'
+
+git init -q --bare "$tmp/nested/gitlab/group/project.git"
+git worktree add -q --detach "$tmp/nested/feature"
+git remote set-url origin ../gitlab/group/project.git
+relative=$tmp/relative
+bash "$repo/install.sh" --home "$relative" --external >/dev/null
+check=$relative/skills/maestro-working-principles/scripts/preflight.sh
+mkdir "$tmp/feature/subdir"
+(cd "$tmp/feature/subdir" && [[ $(bash "$check") == workflow=external ]])
+(cd "$tmp/nested/feature" && refuse "$check")
+echo 'ok: relative origin must resolve to the same repo across worktrees'
