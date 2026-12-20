@@ -38,7 +38,15 @@ die() { echo "gate: $2" >&2; exit "$1"; }
 shift
 common=$(git rev-parse --git-common-dir 2>/dev/null) && common=$(cd "$common" && pwd -P) ||
 	die 1 "not in a git repo"
-dir=$common/maestro/gate
+scripts=$(dirname "$0") || exit 1
+if [[ $(<"$scripts/workflow") == default ]]; then
+	dir=$common/maestro/gate
+	scratch=${TMPDIR:-/tmp}
+else
+	state=$(bash "$scripts/workflow.sh" state) || exit
+	dir=$state/gate
+	scratch=$dir
+fi
 mkdir -p -- "$dir" || die 1 "can't make $dir"
 
 cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
@@ -171,7 +179,7 @@ rm -f -- "$q"
 q=
 echo "gate: slot $slot/$n waited $((SECONDS - start))s" >&2
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/maestro-gate.XXXXXXXX") || die 1 "can't make a temp folder"
+tmp=$(mktemp -d "$scratch/maestro-gate.XXXXXXXX") || die 1 "can't make a temp folder"
 nice -n 10 "$@" 2>&1 | tee "$tmp/out"
 rc=${PIPESTATUS[0]}
 if [ "$rc" = 0 ]; then

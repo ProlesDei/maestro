@@ -6,6 +6,8 @@ argument-hint: "<PR number | maestro/<ticket> branch | ticket id> [--report-only
 
 # Code review
 
+For an [external install](../maestro-working-principles/SKILL.md#external-workflow), skip the default workflow below. Return findings to the caller. Leave approval to humans and skip QA dispatch.
+
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
 Give one review verdict for the assigned PR head `H`. You never edit the code you review, and you never merge it: QA does, once it has seen it work. Only a blocker, as [passes.md](references/passes.md#rate-each-finding) rates one, sends a change back; every other finding ships with it as a follow-up.
