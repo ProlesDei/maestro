@@ -41,9 +41,10 @@ tracked > "$s/want"
 
 if upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ]; then ok "update to the same version"; else bad "update to the same version"; fi
 
-for r in 40beeee f2d5758 4ebafc4 6e7ed26; do
+installers=$(git -C "$repo" log --first-parent --reverse --format=%h 40beeee..HEAD -- install.sh) || exit 1
+for r in 40beeee f2d5758 4ebafc4 $installers; do
   fresh
-  sha=$(git -C "$s/src" rev-parse "$r^{commit}")
+  sha=$(git -C "$s/src" rev-parse --verify "$r^{commit}") || exit 1
   if inst --ref "$sha" && commit && upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ] &&
     [ -z "$(git -C "$s/t" status --porcelain)" ]; then ok "update from $r"; else bad "update from $r"; fi
 done
