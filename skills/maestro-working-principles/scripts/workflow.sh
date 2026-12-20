@@ -2,12 +2,28 @@
 set -euo pipefail
 refuse() { echo "external workflow: refused: $*" >&2; exit 8; }
 
+origin_list() {
+	local url path
+	git remote get-url --all "$@" origin | while IFS= read -r url; do
+		if [[ ${url%%/*} != *:* || $url == file:///* ]]; then
+			path=${url#file://}
+			[[ $path == /* ]] || path=$PWD/$path
+			if [[ -d $path ]]; then
+				path=$(cd -P -- "$path" && pwd -P) || return 1
+			fi
+			if [[ $url == file:///* ]]; then url=file://$path; else url=$path; fi
+		fi
+		printf '%s\0' "$url"
+	done | git hash-object --stdin
+}
+
 identity() {
-	[[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || refuse 'run in the project worktree'
+	local top
+	top=$(git rev-parse --show-toplevel 2>/dev/null) && cd -P -- "$top" || refuse 'run in the project worktree'
 	{
 		git rev-parse --path-format=absolute --git-common-dir &&
-			git remote get-url --all origin &&
-			git remote get-url --push --all origin
+			origin_list &&
+			origin_list --push
 	} 2>/dev/null | git hash-object --stdin || refuse 'check the project and origin'
 }
 
