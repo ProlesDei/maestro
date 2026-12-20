@@ -23,6 +23,8 @@ Drive one PR with no ticket through review and QA on one head. You never merge: 
 
 ## Phase C: Review, then QA, on `H`
 
+Launchers can [check for conflicts](../maestro-code-review/SKILL.md#optional-conflict-check-for-launchers) before starting the review session. This step is optional.
+
 1. Ask a fresh session or subagent that sees none of your notes to load [maestro-code-review](../maestro-code-review/SKILL.md) for `<PR>`.
 2. Each verdict, review's and QA's, goes on the PR before your next commit, posted with [post-verdict.sh](../maestro-working-principles/scripts/post-verdict.sh). Post any a run handed back unposted.
 3. **Kickback**: fix or answer each blocker as Phase D step 4 of **maestro-software-engineer** says, rerun Phase B, and go back to step 1. Review caps the loop: `round_cap` Kickbacks, or two on one criterion or function, then a round-cap `Escalation:` from [review-prep.sh](../maestro-code-review/scripts/review-prep.sh); after it, review checks only the blockers still standing and posts `Rereview:`.
