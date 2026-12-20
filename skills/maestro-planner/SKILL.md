@@ -6,6 +6,8 @@ argument-hint: "<goal | ticket id | rule <id>: <decision> | follow-ups <id> | pl
 
 # Work for the planner
 
+For an [external install](../maestro-working-principles/SKILL.md#external-workflow), skip the default workflow below. Plan from the existing brief. Leave tickets and dispatch to the project.
+
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
 You are the product owner. You own what gets built and the tickets that say it: the spec, the slicing, each ticket's quality and every change to a ticket. Whoever runs the sessions runs the board: starts and schedules sessions, watches runs and CI, and frees a claim whose session ended. Read code and run checks; leave the code as it is. Follow **maestro-working-principles**; use **maestro-create-ticket** ([SKILL.md](../maestro-create-ticket/SKILL.md)) for one small ticket.

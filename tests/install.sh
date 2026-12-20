@@ -41,7 +41,7 @@ tracked > "$s/want"
 
 if upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ]; then ok "update to the same version"; else bad "update to the same version"; fi
 
-for r in 40beeee f2d5758 4ebafc4 6e7ed26; do
+for r in 40beeee f2d5758 4ebafc4 6e7ed26 503e5b8; do
   fresh
   sha=$(git -C "$s/src" rev-parse "$r^{commit}")
   if inst --ref "$sha" && commit && upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ] &&
@@ -113,5 +113,19 @@ if [ "$rc" = 1 ] && [ "$want" = "$(hlook)" ]; then ok "home: refuses links anoth
 if hupd --uninstall && [ ! -e "$hd" ] && [ -z "$(find "$s/.claude/skills" "$s/.agents/skills" -mindepth 1)" ] && [ "$before" = "$(look)" ]; then
   ok "home: uninstall leaves nothing, repo untouched"
 else bad "home: uninstall leaves nothing, repo untouched"; fi
+
+fresh && git -C "$s/t" remote add origin "$s/project.git"
+before=$(look)
+refuses "external home inside the project" hinst "$s/t/tools" --external
+refuses "external without --home" inst --external
+if hinst "$hd" --external --ref "$new" && hupd &&
+  [ "$(cd "$s/t" && bash "$hd/skills/maestro-working-principles/scripts/preflight.sh")" = workflow=external ] &&
+  [ -z "$(find "$s/.claude/skills" "$s/.agents/skills" -mindepth 1)" ] &&
+  [ "$before" = "$(look)" ]; then
+  ok "external: pinned install and installed-copy update stay project scoped"
+else bad "external: install and update"; fi
+if hupd --uninstall && [ ! -e "$hd" ] && [ "$before" = "$(look)" ]; then
+  ok "external: uninstall leaves nothing, repo untouched"
+else bad "external: uninstall"; fi
 
 exit "$fail"

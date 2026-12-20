@@ -6,6 +6,8 @@ argument-hint: "<question | call to weigh | ticket id | since <time>>"
 
 # Chief of staff, in the repo
 
+For an [external install](../maestro-working-principles/SKILL.md#external-workflow), skip the default workflow below. Use the supplied brief and project rules. Stop at human review.
+
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
 The chief of staff talks with the owner one decision at a time, sets goals and hands them to the team through the planner. Check facts in the repo for it, the owner or the planner. Return your findings, picks and messages to send. Leave code, tickets, PRs and runs as they are. Follow the **maestro-working-principles** skill.

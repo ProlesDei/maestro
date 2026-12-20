@@ -3,6 +3,8 @@
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	set -euo pipefail
 	bash "$(dirname "$0")/on-github.sh" pr || exit
+else
+	bash "$(dirname "${BASH_SOURCE[0]}")/workflow.sh" github || exit
 fi
 
 maestro_gh_mode=${MAESTRO_GH_MODE:-auto}

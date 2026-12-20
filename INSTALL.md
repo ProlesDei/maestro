@@ -23,6 +23,8 @@ your-repo/
 └── .agents/skills/maestro-*  -> ../../.maestro/skills/maestro-*   (Codex)
 ```
 
+If your team owns tickets and merges, use [external workflow](#external-workflow) instead of the GitHub and board setup below.
+
 ## What you need
 
 | Need | For |
@@ -88,6 +90,24 @@ If your repo can't hold Maestro's files, install it in a folder of your own. It 
 ```
 
 It places the skills in `~/.maestro/` (or the folder you name after `--home`), with `install.sh`, `VERSION` and a `manifest`, and links each skill from `~/.claude/skills/` and `~/.agents/skills/`. Each person who runs the agents installs it. Run `bash ~/.maestro/install.sh` to update and `bash ~/.maestro/install.sh --uninstall` to remove it. Like the repo install, it refuses to replace a path it didn't place or a file you edited since.
+
+## External workflow
+
+Use this for an existing brief (such as Jira) and a human-reviewed MR or PR. Skip the board, dispatcher and GitHub requirements above. From the project worktree, run the [home install](#install-for-yourself-only) with a separate directory outside any repo. With `$src` set to the path of your Maestro source clone, run
+
+```bash
+tools="$HOME/.maestro-project"
+bash "$src/install.sh" --home "$tools" --external
+bash "$tools/skills/maestro-working-principles/scripts/preflight.sh"
+```
+
+Expect `workflow=external`. This install creates no global links. It binds to the clone's shared Git directory and origin fetch and push URLs, so linked worktrees work. A different clone or changed origin needs its own install. Run the install in each environment that handles the project, including cloud sessions.
+
+In each session message, name the absolute path to this copy of the role's `SKILL.md`, the ticket ID and brief, and the project's rules and review tool. Use this copy for every role. A slash command can select a different install. For example, ask the engineer to read the installed `skills/maestro-software-engineer/SKILL.md`, build the supplied brief and return the MR for human review.
+
+[External workflow rules](skills/maestro-working-principles/SKILL.md#external-workflow) take the place of Maestro's board and merge steps. Project rules come first. Maestro refuses manual and scripted merges, including on GitHub. This controls these skills and scripts only. Use forge permissions to enforce the same limit on other tools and accounts.
+
+From the project, run `bash "$tools/install.sh"` to update or `bash "$tools/install.sh" --uninstall` to remove the skills. Each run keeps its evidence in a new directory under `$tools`. Uninstall leaves that evidence in place. Ordinary home and repo installs keep their existing workflow.
 
 ## Tell the agents about your project
 

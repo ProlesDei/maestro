@@ -13,6 +13,9 @@ name=${1:-maestro}
 no() { echo "$name: not on GitHub: $1; do this step by hand" >&2; exit 7; }
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
+scripts=${BASH_SOURCE[0]%/*}
+[[ $scripts != "${BASH_SOURCE[0]}" ]] || scripts=.
+"$BASH" "$scripts/workflow.sh" github || exit
 command -v gh >/dev/null 2>&1 || no "gh isn't installed"
 [ -z "${GH_REPO-}" ] || exit 0
 url=$(git remote get-url origin 2>/dev/null) || exit 0
