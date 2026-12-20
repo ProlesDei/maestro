@@ -37,14 +37,15 @@ if [[ ${1-} == github ]]; then
 fi
 current=$(identity) || exit
 [[ $project == "$current" ]] || refuse 'wrong project or origin. Check the external install'
+home=$(cd "$scripts/../../.." && pwd -P)
 case ${1-} in
+state) printf '%s/state\n' "$home" ;;
 check) echo 'workflow=external' ;;
 manual-merge) refuse 'manual merges are forbidden. Stop for human review' ;;
 start | handoff)
 	[[ ${2-} =~ ^[[:alnum:]][[:alnum:]_.:/-]*$ ]] || refuse 'supply the external ticket ID'
 	if [[ $1 == start ]]; then
 		awk 'NF {found=1} END {exit !found}' || refuse 'supply the existing brief on stdin'
-		home=$(cd "$scripts/../../.." && pwd -P)
 		evidence=$(mktemp -d "$home/evidence.XXXXXXXX") || refuse 'cannot create evidence directory'
 		printf 'ticket=%s\nevidence=%s\n' "$2" "$evidence"
 	else

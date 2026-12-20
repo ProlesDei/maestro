@@ -260,7 +260,14 @@ case ${1-} in
 esac
 
 git_dir=$(git rev-parse --absolute-git-dir) || die 1 no_git_dir
-state=$git_dir/maestro
+scripts=${script%/*}
+if [[ $(<"$scripts/workflow") == default ]]; then
+	state=$git_dir/maestro
+else
+	root=$(bash "$scripts/workflow.sh" state)
+	worktree=$(git hash-object --stdin <<<"$git_dir")
+	state=$root/$worktree
+fi
 ledger=$state/servers
 lock_file=$state/servers.lock
 draft='' locked='' watch_file=''
@@ -276,7 +283,7 @@ case $1 in
 		harness_birth=$(started "$harness")
 		[[ -n $harness_birth ]] || die 1 harness_gone
 		work_dir=$(pwd -P)
-		if [[ $git_dir$work_dir == *[$'\t\n']* ]]; then
+		if [[ $git_dir$state$work_dir == *[$'\t\n']* ]]; then
 			die 1 invalid_path
 		fi
 		(umask 077; mkdir -p -- "$state")

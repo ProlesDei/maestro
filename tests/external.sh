@@ -38,6 +38,27 @@ bash "$repo/install.sh" --home "$home" --external >/dev/null
 for skill in "$skills"/*/SKILL.md; do grep -q 'External workflow' "$skill"; done
 [[ $(bash "$scripts/preflight.sh") == *workflow=external* ]]
 git worktree add -q -b feature "$tmp/feature"
+server=$scripts/server.sh
+find "$HOME/project" "$HOME/feature" -print | sort >"$tmp/before"
+unchanged() {
+	find "$HOME/project" "$HOME/feature" -print | sort | diff - "$tmp/before"
+}
+TMPDIR=$PWD bash "$scripts/gate.sh" -- bash -c '
+	[[ -L "$1/state/gate/slot-1" ]] &&
+	find "$HOME/project" "$HOME/feature" -print | sort | diff - "$2/before"
+' _ "$home" "$tmp"
+unchanged
+started=$(MAESTRO_HARNESS_PID=$$ bash "$server" start -- sh -c 'echo ready; exec sleep 60')
+pid=$(printf '%s\n' "$started" | sed -n 's/^pid=//p')
+log=$(printf '%s\n' "$started" | sed -n 's/^log=//p')
+[[ $log == "$home"/state/* && $(bash "$server" list) == live$'\t'"$pid"$'\t'* ]]
+[[ -z $(cd "$tmp/feature" && bash "$server" list) ]]
+unchanged
+bash "$server" stop "$pid"
+[[ -z $(bash "$server" list) ]]
+grep -qx ready "$log"
+unchanged
+echo 'ok: external gate and server leave the repo untouched during use and after shutdown'
 (
 	cd "$tmp/feature"
 	mkdir "$tmp/jira"
@@ -63,6 +84,8 @@ git clone -q . "$tmp/other"
 	cd "$tmp/other"
 	git remote set-url origin "$tmp/gitlab/group/project.git"
 	refuse "$scripts/preflight.sh"
+	refuse "$scripts/gate.sh" -- true
+	refuse "$server" list
 	refuse "$workflow" start APP-42 <<<brief
 	refuse "$repo/install.sh" --home "$home" --external
 )
