@@ -87,7 +87,7 @@ If your repo can't hold Maestro's files, install it in a folder of your own. It 
 (src=$(mktemp -d) && trap 'rm -rf "$src"' EXIT && git clone -q --depth 1 https://github.com/ProlesDei/maestro.git "$src" && bash "$src/install.sh" --home)
 ```
 
-It places the skills in `~/.maestro/` (or the folder you name after `--home`), with `install.sh`, `VERSION` and a `manifest`, and links each skill from `~/.claude/skills/` and `~/.agents/skills/`. Each person who runs the agents installs it. Run `bash ~/.maestro/install.sh` to update and `bash ~/.maestro/install.sh --uninstall` to remove it. Like the repo install, it refuses to replace a path it didn't place or a file you edited since.
+It places the skills in `~/.maestro/` (or the folder you name after `--home`), with `install.sh`, `VERSION` and a `manifest`, and links each skill from `~/.claude/skills/` and `~/.agents/skills/`. Each person who runs the agents installs and [updates their own copy](#update). Run `bash ~/.maestro/install.sh --uninstall` to remove it. Like the repo install, it refuses to replace a path it didn't place or a file you edited since.
 
 ## Tell the agents about your project
 
@@ -138,13 +138,22 @@ Teams can record [verification paths](skills/maestro-qa-lead/references/test-a-p
 
 ## Update
 
-On a new branch, run:
+To **change Maestro itself**, edit the source in `ProlesDei/maestro` and open a PR there. To **update an installed copy**, run that copy's installer.
 
-```bash
-bash .maestro/install.sh
-```
+Check the path of the skill your session loaded, especially if both copies exist. Use `readlink` on the skill directory under `.claude/skills/` or `.agents/skills/` to see where it points.
 
-It fetches Maestro's latest `main` (or `--ref`), replaces only what it placed, removes what Maestro dropped, and stages the change. Open a PR for it like any other change, so sessions working elsewhere never see files mid-swap. If `.maestro/install.sh` ever breaks, the install one-liner does the same update with the newest installer.
+| Where the link points | Check the Maestro commit | Update |
+|---|---|---|
+| Your project's `.maestro/skills/` | `cat .maestro/VERSION` | From the project root on a new branch, run `bash .maestro/install.sh` |
+| Your own `~/.maestro/skills/` | `cat ~/.maestro/VERSION` | Run `bash ~/.maestro/install.sh` from anywhere. Nothing to commit. |
+
+If you gave `--home` a folder, use that folder in place of `~/.maestro`. Its `manifest` starts with `home 1`.
+
+The installer fetches Maestro's latest `main` unless you pass `--ref` with a tag, branch or full commit SHA. It replaces only what it placed and removes what Maestro dropped. Read `VERSION` again and check that the full SHA matches the Maestro commit you wanted.
+
+For a repo install, commit the changes the installer staged and open a PR in your project. This keeps other sessions from seeing a partial update. If `.maestro/install.sh` breaks, the [install command](#install) runs the newest installer.
+
+Check your project's `AGENTS.md` or `CLAUDE.md` for sync rules. Follow the usual review and QA policy unless those rules explicitly let you skip a step for routine install updates. Use that exception only for PRs that contain just the install update. It never applies to changes in Maestro itself.
 
 Updating past the version that made the planner a product owner? Your outer layer now runs the sessions as **Running the sessions** says: it frees claims, including the ones older engineers kept on escalated tickets, and schedules `maestro-prune --safe-only` and `maestro-planner board`.
 

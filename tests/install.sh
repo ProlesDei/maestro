@@ -114,4 +114,13 @@ if hupd --uninstall && [ ! -e "$hd" ] && [ -z "$(find "$s/.claude/skills" "$s/.a
   ok "home: uninstall leaves nothing, repo untouched"
 else bad "home: uninstall leaves nothing, repo untouched"; fi
 
+old=$(git -C "$s/src" rev-parse '503e5b8^{commit}')
+if fresh && inst --ref "$old" && commit && hinst --ref "$old" &&
+  [ "$(cat "$hd/VERSION")" = "$old" ] && [ "$(cat "$s/t/.maestro/VERSION")" = "$old" ] &&
+  upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ] && [ "$(cat "$hd/VERSION")" = "$old" ] &&
+  hupd && [ "$(cat "$hd/VERSION")" = "$new" ] && linked .claude && linked .agents &&
+  [ "$(cat "$s/t/.maestro/VERSION")" = "$new" ] && [ -z "$(git -C "$s/t" status --porcelain)" ]; then
+  ok "home and repo installs upgrade independently from 503e5b8"
+else bad "home and repo installs upgrade independently from 503e5b8"; fi
+
 exit "$fail"
