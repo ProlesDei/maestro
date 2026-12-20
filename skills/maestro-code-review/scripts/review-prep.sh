@@ -41,17 +41,20 @@ set -euo pipefail
 
 die() { echo "review-prep: $2" >&2; exit "$1"; }
 
-qa=""
+qa="" check_conflicts=""
 if [ "${1-}" = --qa ]; then
 	qa=1
 	shift
+elif [ "${1-}" = --check-conflicts ]; then
+	check_conflicts=1
+	shift
 fi
-[ $# -ge 1 ] && [ $# -le 2 ] || die 2 "usage: review-prep.sh [--qa] <PR number | maestro/<name>> [base]"
+[ $# -ge 1 ] && [ $# -le 2 ] || die 2 "usage: review-prep.sh [--qa|--check-conflicts] <PR number | maestro/<name>> [base]"
 target=$1
 main=${2-} given=${2-}
 
 # 4.4: "${a[@]}" of an empty array under set -u.
-((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || die 1 "needs bash 4.4 or later (macOS: brew install bash)"
+[ -n "$check_conflicts" ] || ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || die 1 "needs bash 4.4 or later (macOS: brew install bash)"
 [[ $(git version) =~ ([0-9]+)\.([0-9]+) ]] && ((BASH_REMATCH[1] * 100 + BASH_REMATCH[2] >= 238)) || die 1 "needs git 2.38 or later"
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" review-prep || exit
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
@@ -191,7 +194,7 @@ maestro/*)
 '#'[0-9]* | [0-9]*)
 	pr=${target#'#'}
 	[[ $pr =~ ^[0-9]+$ ]] || die 2 "$target is no PR number"
-	if ! maestro_pr view "$pr" --json number >/dev/null 2>&1; then
+	if [ -z "$check_conflicts" ] && ! maestro_pr view "$pr" --json number >/dev/null 2>&1; then
 		want=maestro/$pr
 		pr=$(maestro_find_pr "$want" all '.[0].number // empty') ||
 			die 1 "gh couldn't read PR $target or list the PRs of $want"
@@ -247,6 +250,8 @@ fi
 stop=
 if [ "$fork" != false ]; then
 	stop=fork # never run, or even check out, a fork's code
+elif [ -n "$check_conflicts" ] && [ "$state" = CLOSED ]; then
+	stop=closed
 elif [ "$state" = MERGED ]; then
 	stop=merged
 	rb=$(git ls-remote origin "refs/heads/$branch") || die 1 "git ls-remote origin failed"
@@ -260,6 +265,7 @@ fi
 if [ -n "$stop" ]; then
 	pkeys
 	echo "stop=$stop"
+	[ -z "$check_conflicts" ] || exit 5
 	[ -z "$qarun" ] || echo "run=$qarun"
 	exit 0
 fi
@@ -279,6 +285,21 @@ retry git fetch -q origin "+refs/heads/$main:refs/remotes/origin/$main" || die 1
 git cat-file -e "$H^{commit}" 2>/dev/null || retry git fetch -q origin "pull/$pr/head" ||
 	die 1 "can't fetch PR $pr's head $H"
 tip=$(git rev-parse -q --verify "refs/remotes/origin/$main^{commit}") || die 1 "no origin/$main after the fetch"
+
+check_merge() {
+	merges=yes
+	git merge-tree --write-tree "$tip" "$H" >/dev/null 2>&1 || {
+		[ $? -eq 1 ] || die 1 "git merge-tree failed"
+		merges=conflict
+	}
+}
+if [ -n "$check_conflicts" ]; then
+	check_merge
+	printf '%s\n' "H=$H" "base=$base" "G=$tip" "merges=$merges"
+	[ "$merges" = yes ] || exit 4
+	exit 0
+fi
+
 load_rules
 # The Maestro install main holds, its .maestro/VERSION, and the version
 # of the install this script runs from, when it runs from one. Shas
@@ -343,12 +364,8 @@ jq . <<<"$view" >"$C/pr.json"
 gd -p "$B" "$H" >"$C/diff.patch"
 gd --stat "$B" "$H" >"$C/stat.txt"
 git rev-list --oneline "$B..$H" >"$C/log.txt"
-merges=yes
 # QA's real merge above has already said.
-[ -n "$qa" ] || git merge-tree --write-tree "$tip" "$H" >/dev/null 2>&1 || {
-	[ $? -eq 1 ] || die 1 "git merge-tree failed"
-	merges=conflict
-}
+[ -n "$qa" ] || check_merge
 
 # numstat <from> <to>: added, removed, path, class per file. A rename's
 # path is "old => new" and its class names both paths' classes, comma

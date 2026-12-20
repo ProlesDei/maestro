@@ -269,6 +269,10 @@ jq '.headRefName = "maestro/x" | .isCrossRepository = true' "$s/fx/pr.json" >"$s
 if grep -qx 'stop=fork' "$s/out" && grep -qx 'ticket_branch=no' "$s/out" && grep -qx 'phases=A B1 B2 B3 B4 C D E F G' "$s/out"; then
 	ok "review-prep: a fork's stop prints ticket_branch=no"
 else bad "review-prep: a fork's stop prints ticket_branch=no"; fi
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" --check-conflicts 1 main) >"$s/out" 2>"$s/err"
+if [ $? = 5 ] && grep -qx 'stop=fork' "$s/out" && ! grep -q '^merges=' "$s/out"; then
+	ok "review-prep: pre-check skips forks without a merge result"
+else bad "review-prep: pre-check skips forks without a merge result"; fi
 
 # Base branch: notes that declare an integration branch make it main;
 # without them, the stop says how to declare it.
@@ -306,6 +310,27 @@ if grep -qx 'stop=none' "$s/out" && grep -qx 'maestro_version=new1' "$s/out" && 
 	ok "review-prep: warns, without stopping, when main's Maestro install differs from the script's"
 else bad "review-prep: warns, without stopping, when main's Maestro install differs from the script's"; fi
 git -C "$s/w" worktree prune
+
+precheck() {
+	local code=0 before
+	before=$(git -C "$s/w" worktree list --porcelain)
+	(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" --check-conflicts 1 main) >"$s/out" 2>"$s/err" || code=$?
+	if [ "$code" = "$1" ] && grep -qx "H=$H" "$s/out" && grep -qx 'base=main' "$s/out" &&
+		grep -qx "G=$(git -C "$s/origin.git" rev-parse main)" "$s/out" && grep -qx "merges=$2" "$s/out" &&
+		[ "$(git -C "$s/w" worktree list --porcelain)" = "$before" ]; then
+		ok "review-prep: $3"
+	else bad "review-prep: $3 (exit $code, want $1)"; fi
+}
+precheck 0 yes "pre-check reports a clean merge without review prep"
+git clone -q -b main "$s/origin.git" "$s/other"
+(cd "$s/other" && echo three >>a.txt && git commit -qam conflict && git push -q origin main)
+precheck 4 conflict "pre-check finds a conflict after only the remote base moves"
+(cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+if [ $? = 0 ] && grep -qx 'merges=conflict' "$s/out"; then
+	ok "review-prep: full review still checks for conflicts"
+else bad "review-prep: full review still checks for conflicts"; fi
+(cd "$s/other" && git revert --no-edit HEAD >/dev/null && git push -q origin main)
+precheck 0 yes "pre-check clears the conflict when the base moves again"
 
 # stat.sh: one JSON line per run in the git common dir's stats.jsonl.
 st=$repo/skills/maestro-working-principles/scripts/stat.sh
