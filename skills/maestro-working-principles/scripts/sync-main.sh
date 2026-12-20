@@ -10,6 +10,7 @@ error_line() { printf 'error=%s\n' "$(printf '%s\n' "$1" | grep -m1 .)"; }
 if ! { [[ $# == 1 ]] && git check-ref-format "refs/heads/$1"; }; then die 2 'usage: sync-main.sh <main>'; fi
 main=$1
 scripts=$(cd "$(dirname "$0")" && pwd -P)
+bash "$scripts/workflow.sh" github || exit
 top=$(git rev-parse --show-toplevel) || die 1 not_a_worktree
 cd "$top"
 git_dir=$(git rev-parse --absolute-git-dir)

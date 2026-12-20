@@ -6,6 +6,8 @@ argument-hint: "<PR number | branch | goal>"
 
 # Land a PR
 
+For an [external install](../maestro-working-principles/SKILL.md#external-workflow), skip the default workflow below. Return the MR or PR for human review. Skip verdicts and the merge gate.
+
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
 Drive one PR with no ticket through review and QA on one head. You never merge: a person or the chief of staff does, with [merge-gate.sh](../maestro-qa-lead/scripts/merge-gate.sh). Follow **maestro-working-principles**.

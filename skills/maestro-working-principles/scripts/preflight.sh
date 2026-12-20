@@ -2,6 +2,7 @@
 set -u
 warn() { printf 'warning: %s\n' "$*"; }
 scripts=$(cd "$(dirname "$0")" && pwd -P)
+if [[ $(<"$scripts/workflow") != default ]]; then exec bash "$scripts/workflow.sh" check; fi
 export GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
 top=$(git rev-parse --show-toplevel 2>/dev/null) || {
 	echo 'preflight: run inside a Git worktree' >&2

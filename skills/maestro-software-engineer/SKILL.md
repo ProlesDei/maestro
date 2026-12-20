@@ -5,6 +5,8 @@ description: "Plan, write and self-review code. Use for /maestro-software-engine
 
 # Software engineer
 
+For an [external install](../maestro-working-principles/SKILL.md#external-workflow), skip the default workflow below. Use the supplied brief. Hand the MR or PR to a human and stop.
+
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
 If what you find conflicts with an acceptance criterion in a way that matters, push a `wip:` commit, then escalate as **maestro-working-principles** says with the criterion, your evidence and a proposal. The planner settles it before you resume.

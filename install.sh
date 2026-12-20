@@ -7,6 +7,8 @@ ref_given=false
 mode=install
 home=
 home_given=false
+external=false
+binding=skills/maestro-working-principles/scripts/workflow
 harnesses=".claude/skills .agents/skills"
 manifest=.maestro/manifest
 tab=$(printf '\t')
@@ -18,8 +20,9 @@ while [ $# -gt 0 ]; do
   case $1 in
     --ref) [ $# -ge 2 ] || die "--ref needs a tag, branch or full commit sha"; ref=$2; ref_given=true; shift 2 ;;
     --uninstall) mode=uninstall; shift ;;
+    --external) external=true; shift ;;
     --home) home_given=true; if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then home=$2; shift; fi; shift ;;
-    -h|--help) echo "usage: install.sh [--ref <tag|branch|full sha>] [--home [dir]] [--uninstall]"; exit 0 ;;
+    -h|--help) echo "usage: install.sh [--ref <tag|branch|full sha>] [--home [dir] [--external]] [--uninstall]"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -33,11 +36,13 @@ fi
 if [ "$home_given" = false ] && [ "$(head -n 1 "$here/manifest" 2>/dev/null)" = "home 1" ]; then
   home_given=true home=$here
 fi
+if [ "$external" = true ] && [ "$home_given" = false ]; then die "--external needs --home outside the project"; fi
 if [ "$home_given" = true ]; then
   home=${home:-$HOME/.maestro}
   case $home in /*) ;; *) home=$PWD/$home ;; esac
   if [ -d "$home" ]; then home=$(cd "$home" && pwd -P)
   elif [ -d "$(dirname "$home")" ]; then home=$(cd "$(dirname "$home")" && pwd -P)/$(basename "$home"); fi
+  if [ -f "$home/$binding" ] && [ "$(cat "$home/$binding")" != default ]; then external=true; fi
 fi
 
 if [ "$mode" = install ] && { [ "$is_source" = false ] || [ "$ref_given" = true ]; }; then
@@ -49,7 +54,11 @@ if [ "$mode" = install ] && { [ "$is_source" = false ] || [ "$ref_given" = true 
   [ -f "$tmp/install.sh" ] && [ -d "$tmp/skills" ] || die "$ref has no install.sh and skills/; pick a newer one"
   if [ "$home_given" = true ]; then
     grep -q -- '--home' "$tmp/install.sh" || die "$ref has no --home install; pick a newer one"
-    bash "$tmp/install.sh" --home "$home"
+    if [ "$external" = true ]; then
+      bash "$tmp/install.sh" --home "$home" --external
+    else
+      bash "$tmp/install.sh" --home "$home"
+    fi
   else
     bash "$tmp/install.sh"
   fi
@@ -62,7 +71,20 @@ if [ "$home_given" = true ]; then
   hm=$home/manifest
   phys() { if [ -d "$1" ]; then (cd "$1" && pwd -P); else echo "$1"; fi; }
   links='' seen=''
+  if [ "$external" = true ] && [ "$mode" = install ]; then
+    parent=$(dirname "$home")
+    [ -d "$parent" ] && [ ! -L "$home" ] || die "choose an external home with an existing parent"
+    if git -C "$parent" rev-parse --git-dir >/dev/null 2>&1 || git -C "$home" rev-parse --git-dir >/dev/null 2>&1; then
+      die "choose a home outside any repo"
+    fi
+    project=$(bash "$here/${binding}.sh" identity) || exit
+    if [ -f "$hm" ] && [ "$(cat "$home/$binding")" != "$project" ]; then
+      echo "maestro: refused: choose a separate home for this project" >&2
+      exit 8
+    fi
+  fi
   for h in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+    [ "$external" = false ] || break
     p=$(phys "$h")
     case " $seen " in *" $p "*) continue ;; esac
     seen="$seen $p" links="$links $h"
@@ -107,8 +129,13 @@ if [ "$home_given" = true ]; then
     echo "home 1" > "$stage/manifest"
     for n in $names; do
       cp -R "$here/skills/$n" "$stage/skills/$n"
+      if [ "$external" = true ]; then
+        awk '{print} /^---$/ && ++n == 2 {print "\n**External workflow.** Read [the project rules for external work](../maestro-working-principles/SKILL.md#external-workflow) first. Skip the default workflow. Never merge, even manually."}' \
+          "$here/skills/$n/SKILL.md" > "$stage/skills/$n/SKILL.md"
+      fi
       printf 'd\tskills/%s\n' "$n" >> "$stage/manifest"
     done
+    if [ "$external" = true ]; then echo "$project" > "$stage/$binding"; fi
     cp "$here/install.sh" "$stage/install.sh" && chmod +x "$stage/install.sh"
     version=$(git -C "$here" rev-parse HEAD)
     echo "$version" > "$stage/VERSION"
@@ -137,7 +164,11 @@ if [ "$home_given" = true ]; then
   for n in $names; do for h in $links; do mkdir -p "$h" && ln -s "$home/skills/$n" "$h/$n"; done; done
   mv -- "$stage/manifest" "$hm"
   set -- $names
-  echo "maestro: installed $# skills at $version in $home, linked from$links; nothing to commit"
+  if [ "$external" = true ]; then
+    echo "maestro: installed $# external skills at $version in $home; no global links, nothing to commit"
+  else
+    echo "maestro: installed $# skills at $version in $home, linked from$links; nothing to commit"
+  fi
   exit 0
 fi
 
