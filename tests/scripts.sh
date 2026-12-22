@@ -371,7 +371,7 @@ for bad_arg in "verdict=GO because it looks fine" "verdict=pass" "route=Fixes th
 done
 
 # stat.sh's optional fields: null when left out, args over env.
-new_keys='["blockers_carried","blockers_new","phase_seconds","subagents","tokens","tool_calls"]'
+new_keys='["blockers_carried","blockers_new","model","phase_seconds","subagents","tokens","tool_calls"]'
 if jq -e --argjson k "$new_keys" '. as $r | $k | all(. as $x | $r | has($x) and .[$x] == null)' <(sed -n 1p "$stats") >/dev/null; then
 	ok "stat: the old call form writes each new field as null"
 else bad "stat: the old call form writes each new field as null"; fi
@@ -410,6 +410,36 @@ eff low "effort=low with an invalid CLAUDE_EFFORT" CLAUDE_EFFORT="BAD VALUE"
 : >"$estats"
 (cd "$s/ef" && CLAUDE_EFFORT=high bash "$st" review ../st/C/prep.txt verdict=GO tier=1 route=none effort=HIGH blockers=0) >"$s/out" 2>"$s/err"
 if [ $? = 2 ] && [ ! -s "$estats" ]; then ok "stat: refuses effort=HIGH with a valid CLAUDE_EFFORT"; else bad "stat: refuses effort=HIGH with a valid CLAUDE_EFFORT"; fi
+
+# hm <harness> <model> <name> <env arg>... -- [model=<id>]: the logged harness and model, null as "null".
+: >"$estats"
+hm() {
+	hw=$1 mw=$2 name=$3 envs=()
+	shift 3
+	while [ "$1" != -- ]; do envs+=("$1"); shift; done
+	shift
+	if (cd "$s/ef" && env -u CLAUDECODE -u CODEX_THREAD_ID "${envs[@]}" bash "$st" review ../st/C/prep.txt verdict=GO tier=1 route=none effort=low blockers=0 "$@") >"$s/out" 2>"$s/err" &&
+		tail -n 1 "$estats" | jq -e --arg h "$hw" --arg m "$mw" 'has("harness") and has("model") and "\(.harness)" == $h and "\(.model)" == $m' >/dev/null; then
+		ok "stat: $name logs harness $hw, model $mw"
+	else bad "stat: $name logs harness $hw, model $mw"; fi
+}
+hm claude null "CLAUDECODE" CLAUDECODE=1 --
+hm codex null "CODEX_THREAD_ID" CODEX_THREAD_ID=1 --
+hm codex null "CODEX_THREAD_ID over CLAUDECODE" CLAUDECODE=1 CODEX_THREAD_ID=1 --
+hm null null "neither" CLAUDECODE= --
+hm claude claude-opus-5-6 "model=claude-opus-5-6" CLAUDECODE=1 -- model=claude-opus-5-6
+hm codex astra-6.3 "model=astra-6.3" CODEX_THREAD_ID=1 -- model=astra-6.3
+rows=$(wc -l <"$estats")
+for bad_arg in "model=Opus 5.6" "model=Claude-Opus" "model=-x" "model=a/b" "model=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; do
+	(cd "$s/ef" && bash "$st" review ../st/C/prep.txt verdict=GO tier=1 route=none effort=low blockers=0 "$bad_arg") >"$s/out" 2>"$s/err"
+	if [ $? = 2 ] && grep -qx 'stat: model must be a lower-case model id' "$s/err" && [ "$(wc -l <"$estats")" -eq "$rows" ]; then
+		ok "stat: refuses $bad_arg"
+	else bad "stat: refuses $bad_arg"; fi
+done
+if bash "$repo/skills/maestro-working-principles/scripts/stats-summary.sh" "$estats" >"$s/out" 2>"$s/err" && [ ! -s "$s/err" ] &&
+	grep -qx "stats: $estats, 6 rows, 0 skipped" "$s/out"; then
+	ok "stats-summary: reads rows with harness and model"
+else bad "stats-summary: reads rows with harness and model"; fi
 
 # stats-summary.sh: per PR and per tier from old and new rows; writes nothing.
 sum=$repo/skills/maestro-working-principles/scripts/stats-summary.sh

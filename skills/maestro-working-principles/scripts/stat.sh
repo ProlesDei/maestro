@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # stat.sh <review|qa> <prep.txt> verdict=<v> tier=<0-2|none> route=<r> effort=<e> blockers=<n> [new=<file>:<line>]...
-#   [blockers_new=<n>] [blockers_carried=<n>] [tokens=<n>] [tool_calls=<n>] [subagents=<n>] [phases=<name>:<s>,...]
+#   [blockers_new=<n>] [blockers_carried=<n>] [tokens=<n>] [tool_calls=<n>] [subagents=<n>] [phases=<name>:<s>,...] [model=<id>]
 # Appends one JSON line for a review or QA run to maestro/stats.jsonl
 # under the git common dir, for later audits. It only measures: no
 # verdict, round count or severity reads it.
@@ -32,6 +32,8 @@
 #               gates   the repo's checks
 #               post    deciding and writing the verdict, up to this run
 #             Written as phase_seconds {prep, passes, gates, post}.
+#   model     the run's model id: lower-case letters, digits, dots, dashes
+# From the environment: harness, codex or claude, or null in neither.
 # Rows from before these fields have none of their keys; readers take a
 # missing key as null.
 # Every value must match its form above, so no free text, secret or
@@ -44,7 +46,7 @@
 set -eu
 die() { echo "stat: $2" >&2; exit "$1"; }
 
-[ $# -ge 2 ] || die 2 'usage: stat.sh <review|qa> <prep.txt> verdict=<v> tier=<t> route=<r> effort=<e> blockers=<n> [new=<file>:<line>]... [blockers_new=<n>] [blockers_carried=<n>] [tokens=<n>] [tool_calls=<n>] [subagents=<n>] [phases=<name>:<s>,...]'
+[ $# -ge 2 ] || die 2 'usage: stat.sh <review|qa> <prep.txt> verdict=<v> tier=<t> route=<r> effort=<e> blockers=<n> [new=<file>:<line>]... [blockers_new=<n>] [blockers_carried=<n>] [tokens=<n>] [tool_calls=<n>] [subagents=<n>] [phases=<name>:<s>,...] [model=<id>]'
 role=$1 prep=$2
 shift 2
 case $role in review | qa) ;; *) die 2 "role must be review or qa, not $role" ;; esac
@@ -61,7 +63,7 @@ for v in "$rounds" "$rounds_left" "$seen"; do
 	[[ -z $v || $v =~ ^[0-9]+$ ]] || die 2 "$prep has a rounds, rounds_left or blockers_seen that isn't a number"
 done
 
-verdict='' tier='' route='' effort='' blockers='' new=() phases='' bnew='' bcarried=''
+verdict='' tier='' route='' effort='' blockers='' new=() phases='' bnew='' bcarried='' model=''
 tokens=${MAESTRO_TOKENS-} tool_calls=${MAESTRO_TOOL_CALLS-} subagents=${MAESTRO_SUBAGENTS-}
 for v in tokens tool_calls subagents; do
 	[[ ${!v} =~ ^[0-9]{0,12}$ ]] || { echo "stat: ignoring a $v from the environment that isn't a count" >&2; printf -v "$v" ''; }
@@ -74,6 +76,7 @@ for a; do
 	tool_calls=*) tool_calls=${a#*=} ;;
 	subagents=*) subagents=${a#*=} ;;
 	phases=*) phases=${a#*=} ;;
+	model=*) model=${a#*=} ;;
 	verdict=*) verdict=${a#*=} ;;
 	tier=*) tier=${a#*=} ;;
 	route=*) route=${a#*=} ;;
@@ -94,6 +97,9 @@ esac
 [[ $route =~ ^[a-z][a-z-]{0,19}$ ]] || die 2 "route must be a lower-case word"
 [[ $effort =~ ^[a-z]{1,10}$ ]] || die 2 "effort must be a lower-case word"
 if [ -z "${CODEX_THREAD_ID-}" ] && [[ ${CLAUDE_EFFORT-} =~ ^[a-z]{1,10}$ ]]; then effort=$CLAUDE_EFFORT; fi
+harness=''
+if [ -n "${CODEX_THREAD_ID-}" ]; then harness=codex; elif [ -n "${CLAUDECODE-}" ]; then harness=claude; fi
+[[ -z $model || $model =~ ^[a-z0-9][a-z0-9.-]{0,39}$ ]] || die 2 "model must be a lower-case model id"
 [[ $blockers =~ ^[0-9]{1,4}$ ]] || die 2 "blockers must be a count"
 [[ $bnew =~ ^[0-9]{0,4}$ && $bcarried =~ ^[0-9]{0,4}$ ]] || die 2 "blockers_new and blockers_carried must be counts"
 [[ $tokens =~ ^[0-9]{0,12}$ && $tool_calls =~ ^[0-9]{0,12}$ && $subagents =~ ^[0-9]{0,12}$ ]] || die 2 "tokens, tool_calls and subagents must be counts"
@@ -139,12 +145,13 @@ line=$(jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg role "$role" --arg
 	--argjson wall_seconds "$(($(date +%s) - S))" --arg effort "$effort" --arg tags "${tags[*]-}" \
 	--argjson blockers_new "$(num "$bnew")" --argjson blockers_carried "$(num "$bcarried")" \
 	--argjson tokens "$(num "$tokens")" --argjson tool_calls "$(num "$tool_calls")" --argjson subagents "$(num "$subagents")" \
-	--arg phases "$phases" --argjson pp "$(num "$p_prep")" --argjson pa "$(num "$p_passes")" \
+	--arg harness "$harness" --arg model "$model" --arg phases "$phases" --argjson pp "$(num "$p_prep")" --argjson pa "$(num "$p_passes")" \
 	--argjson pg "$(num "$p_gates")" --argjson po "$(num "$p_post")" \
 	'{ts: $ts, role: $role, pr: $pr, head: $head, tier: (if $tier == "none" then null else ($tier | tonumber) end),
 	mode: $mode, route: $route, rounds: $rounds, rounds_left: $rounds_left, blockers: $blockers,
 	blockers_seen: $blockers_seen, tags: ($tags | split(" ") | map(select(. != ""))), verdict: $verdict, wall_seconds: $wall_seconds, effort: $effort,
 	blockers_new: $blockers_new, blockers_carried: $blockers_carried, tokens: $tokens, tool_calls: $tool_calls, subagents: $subagents,
+	harness: (if $harness == "" then null else $harness end), model: (if $model == "" then null else $model end),
 	phase_seconds: (if $phases == "" then null else {prep: $pp, passes: $pa, gates: $pg, post: $po} end)}') || die 1 "jq couldn't build the line"
 # One write of one short line, so lines from runs at once never interleave.
 printf '%s\n' "$line" >>"$out" || die 1 "can't write $out"
