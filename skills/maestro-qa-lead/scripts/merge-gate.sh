@@ -17,7 +17,9 @@
 #     `QA: pass at <head>`, unless --spec;
 #   - no Kickback:, Escalation: or Rereview: but a Rereview: pass at
 #     <head>, and no failure-looking first line (QA: FAIL, NO-GO, ...)
-#     naming <head>, a prefix of it or no sha, came after either.
+#     naming <head>, a prefix of it or no sha, came after either, except
+#     a Kickback: QA fail at <head> that a later QA: pass at <head> cites
+#     by comment id.
 # It reads each first line without case or leading markdown (#, >, *, _,
 # backticks). A pass-looking first line in no form post-verdict.sh posts
 # never counts: it's skipped with an "off-format verdict ignored" line.
@@ -62,7 +64,7 @@ why=$(jq -r --arg main "$main" '[
 me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
 comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 firsts=$(jq -r --arg me "$me" \
-	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; "")' <<<"$comments") ||
+	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | ([.id, (.body | scan("(?<![0-9A-Za-z])[0-9]{6,}(?![0-9A-Za-z])"))] | join(" ")) + "|" + (.body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; ""))' <<<"$comments") ||
 	die 6 "gh couldn't read PR $pr's comments"
 # sha_after <line> <text>: the full sha right after the first <text>.
 sha_after() {
@@ -77,9 +79,19 @@ pass='^(review: go|qa: pass|rereview: pass) at [0-9a-f]{40}([^[:alnum:]]|$)'
 pass_like='^((qa|review|rereview|code review)[^[:alnum:]]*)?(pass|passes|passed|go|lgtm|approved?|ship it)([^[:alnum:]-]|$)'
 sha='(^|[^[:alnum:]])([0-9a-f]{7,40})([^[:alnum:]]|$)'
 n=0 rv='' rv_n=0 qa='' qa_n=0 stop='' stop_n=0
-while IFS= read -r l; do
-	n=$((n + 1))
+open='' qstop='' qstop_n=0
+while IFS= read -r row; do
+	n=$((n + 1)) l=${row#*|} cites=" ${row%%|*} "
+	id=${row%%[ |]*}
 	v=$(tr '[:upper:]' '[:lower:]' <<<"$l")
+	if [[ $v == "kickback: qa fail at "* && $(sha_after "$v" "qa fail at ") == "$head" ]]; then
+		qa=$v qa_n=$n open="$open $id:$n"
+		continue
+	elif [[ $v == "qa: pass at "* && $(sha_after "$v" "qa: pass at ") == "$head" ]]; then
+		left=''
+		for q in $open; do [[ $cites == *" ${q%:*} "* ]] || left="$left $q"; done
+		open=$left
+	fi
 	if [[ $v =~ $fail ]]; then
 		if [[ $v =~ $sha ]]; then [[ $head != "${BASH_REMATCH[2]}"* ]] || stop=$l stop_n=$n; else stop=$l stop_n=$n; fi
 	elif [[ ! $v =~ $pass && $v =~ $pass_like ]]; then
@@ -102,6 +114,9 @@ done <<<"$firsts"
 # the one that counts: a failure is undone only by a newer pass.
 ((stop_n == 0 || (stop_n < rv_n && (spec || stop_n < qa_n)))) ||
 	die 1 "action=stop: a later note at head $head stops the merge: ${stop:0:80}"
+[[ -z $open ]] || qstop=${open##* } qstop_n=${open##*:}
+((qstop_n == 0 || (qstop_n < rv_n && (spec || qstop_n < qa_n)))) ||
+	die 1 "action=stop: a QA fail at head $head stops the merge: no later QA: pass there cites comment ${qstop%:*}"
 [[ $(sha_after "$rv" "review: go at ") == "$head" || $(sha_after "$rv" "rereview: pass at ") == "$head" ]] ||
 	die 1 "action=review: no review GO at head $head; review's latest verdict: ${rv:-none}"
 if [[ -n $spec ]]; then

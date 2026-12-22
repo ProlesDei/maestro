@@ -44,7 +44,7 @@ pr() {
 }
 # say <association> <login> <body>: add a PR comment.
 say() {
-	jq --arg a "$1" --arg l "$2" --arg b "$3" '. + [{author_association: $a, user: {login: $l}, body: $b}]' \
+	jq --arg a "$1" --arg l "$2" --arg b "$3" '. + [{id: (900001 + length), author_association: $a, user: {login: $l}, body: $b}]' \
 		"$s/gh/comments.json" >"$s/x" && mv "$s/x" "$s/gh/comments.json"
 }
 run() { (cd "$s/t" && "$@") >"$s/out" 2>"$s/err"; }
@@ -198,6 +198,41 @@ for p in "QA passed" "LGTM at $H" "QA: pass" "QA: pass at ${H:0:12}"; do
 		ok "gate: refuses off-format pass '$p'"
 	else bad "gate: off-format pass '$p'"; fi
 done
+clears() {
+	local name=$1; shift 2; pr "$H"
+	local b; for b; do say OWNER x "$b"; done
+	if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: clears $name"; else bad "gate: clears $name"; fi
+}
+qf="Kickback: QA fail at $H (PR u), tier 1, on main at $G"
+cite2="$pass"$'\n- 2 pass: body fixed, clears comment 900002'
+stops "a second QA session's pass that doesn't cite the first one's fail" -- "$go" "$qf" "$pass"
+if grep -q 'cites comment 900002$' "$s/err"; then ok "gate: names the uncited fail"; else bad "gate: names the uncited fail"; fi
+clears "a QA fail the pass cites by comment id" -- "$go" "$qf" "$cite2"
+if run bash "$gate" 7 && merged; then ok "gate: merges on a cited QA fail"; else bad "gate: merges on a cited QA fail"; fi
+clears "a QA fail the pass cites by comment link" -- "$go" "$qf" "$pass"$'\nhttps://github.com/o/r/pull/7#issuecomment-900002'
+clears "two QA fails one pass cites" -- "$go" "$qf" "$qf" "$cite2 and 900003."
+clears "two QA fails each cited by its own pass" -- "$go" "$qf" "$cite2" "$qf" "$pass"$'\nclears 900004'
+clears "an uncited QA fail older than both verdicts" -- "$qf" "$go" "$pass"
+stops "a pass citing only the first of two QA fails" -- "$go" "$qf" "$qf" "$cite2"
+stops "a pass citing only the second of two QA fails" -- "$go" "$qf" "$qf" "$pass"$'\nclears 900003'
+stops "a pass citing a QA fail posted after it" -- "$go" "$pass"$'\nclears 900003' "$qf"
+stops "a new QA fail after a cited one" -- "$go" "$qf" "$cite2" "$qf"
+for f in 9900002 9000021 a900002 900002b; do
+	stops "a pass with $f, not the fail's id" -- "$go" "$qf" "$pass"$'\nclears '"$f"
+done
+stops "a QA escalation a pass cites" -- "$go" "Escalation: QA at $H: merge"$'\nReason: owner\nFollow-ups: none' "$cite2"
+stops "a QA escalation before a cited QA fail" -- "$go" "Escalation: QA at $H: merge" "$qf" "$pass"$'\nclears 900003'
+stops "a review Kickback after a cited QA fail" -- "$go" "$qf" "$cite2" "Kickback: 1 blockers at $H"
+stops "a review Kickback before a cited QA fail" -- "$go" "Kickback: 1 blockers at $H" "$qf" "$pass"$'\nclears 900002 900003'
+stops "a review escalation after a cited QA fail" -- "$go" "$qf" "$cite2" "Escalation: review at $H: gate"
+stops "a Rereview: QA after a cited QA fail" -- "$go" "$qf" "$cite2" "Rereview: QA at $H: needs review"
+stops "a Rereview: QA a pass cites" -- "$go" "Rereview: QA at $H: needs review" "$cite2"
+stops "a QA fail at a short sha a pass cites" -- "$go" "Kickback: QA fail at ${H:0:12}" "$cite2"
+stops "a short-sha pass that cites the QA fail" -- "$go" "$qf" "QA: pass at ${H:0:12}"$'\nclears 900002'
+stops "an old-head pass that cites the QA fail" -- "$go" "$qf" "QA: pass at $H2 (PR u)"$'\nclears 900002'
+stops "an old-head pass that cites it, then an uncited pass" -- "$go" "$qf" "QA: pass at $H2 (PR u)"$'\nclears 900002' "$pass"
+pr "$H" && say OWNER x "$go" && say OWNER x "$qf" && say NONE stranger "$cite2" && say OWNER x "$pass"
+if run bash "$gate" --dry-run 7; [ $? = 1 ] && grep -q 'stops the merge' "$s/err"; then ok "gate: ignores a stranger's citation"; else bad "gate: stranger's citation"; fi
 # The gate prints the latest Escalation's Follow-ups and warns on an old one.
 k="Kickback: 1 blockers at $H2"
 pr "$H" && say OWNER x "$k" && say OWNER x "$capnote" && say OWNER x "$rr" && say NONE bot "$pass"
