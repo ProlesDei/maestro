@@ -2,6 +2,7 @@
 # Runs the skills' scripts in throwaway repos: gate.sh, and review-prep.sh
 # against a stand-in gh.
 set -u
+unset CLAUDE_EFFORT CODEX_THREAD_ID
 
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 gate=$repo/skills/maestro-working-principles/scripts/gate.sh
@@ -389,6 +390,26 @@ for bad_arg in "tokens=1k" "blockers_new=-1" "phases=prep:30,prep:31" "phases=bu
 	sr review C/prep.txt verdict=GO tier=1 route=none effort=high blockers=0 "$bad_arg"
 	if [ $? = 2 ] && [ "$(wc -l <"$stats")" -eq 2 ]; then ok "stat: refuses $bad_arg"; else bad "stat: refuses $bad_arg"; fi
 done
+
+git init -q "$s/ef"
+estats=$s/ef/.git/maestro/stats.jsonl
+mkdir -p "${estats%/*}"
+eff() {
+	effort_want=$1 name=$2
+	shift 2
+	: >"$estats"
+	if (cd "$s/ef" && env "$@" bash "$st" review ../st/C/prep.txt verdict=GO tier=1 route=none effort=low blockers=0) >"$s/out" 2>"$s/err" &&
+		jq -e --arg e "$effort_want" '.effort == $e' "$estats" >/dev/null; then
+		ok "stat: $name logs $effort_want"
+	else bad "stat: $name logs $effort_want"; fi
+}
+eff high "CLAUDE_EFFORT=high over effort=low" CLAUDE_EFFORT=high
+eff low "effort=low with no CLAUDE_EFFORT" -u CLAUDE_EFFORT
+eff low "effort=low in a Codex session with CLAUDE_EFFORT=high" CLAUDE_EFFORT=high CODEX_THREAD_ID=1
+eff low "effort=low with an invalid CLAUDE_EFFORT" CLAUDE_EFFORT="BAD VALUE"
+: >"$estats"
+(cd "$s/ef" && CLAUDE_EFFORT=high bash "$st" review ../st/C/prep.txt verdict=GO tier=1 route=none effort=HIGH blockers=0) >"$s/out" 2>"$s/err"
+if [ $? = 2 ] && [ ! -s "$estats" ]; then ok "stat: refuses effort=HIGH with a valid CLAUDE_EFFORT"; else bad "stat: refuses effort=HIGH with a valid CLAUDE_EFFORT"; fi
 
 # stats-summary.sh: per PR and per tier from old and new rows; writes nothing.
 sum=$repo/skills/maestro-working-principles/scripts/stats-summary.sh

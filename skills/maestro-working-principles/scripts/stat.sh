@@ -93,6 +93,7 @@ esac
 [[ $tier =~ ^([0-2]|none)$ ]] || die 2 "tier must be 0, 1, 2 or none"
 [[ $route =~ ^[a-z][a-z-]{0,19}$ ]] || die 2 "route must be a lower-case word"
 [[ $effort =~ ^[a-z]{1,10}$ ]] || die 2 "effort must be a lower-case word"
+if [ -z "${CODEX_THREAD_ID-}" ] && [[ ${CLAUDE_EFFORT-} =~ ^[a-z]{1,10}$ ]]; then effort=$CLAUDE_EFFORT; fi
 [[ $blockers =~ ^[0-9]{1,4}$ ]] || die 2 "blockers must be a count"
 [[ $bnew =~ ^[0-9]{0,4}$ && $bcarried =~ ^[0-9]{0,4}$ ]] || die 2 "blockers_new and blockers_carried must be counts"
 [[ $tokens =~ ^[0-9]{0,12}$ && $tool_calls =~ ^[0-9]{0,12}$ && $subagents =~ ^[0-9]{0,12}$ ]] || die 2 "tokens, tool_calls and subagents must be counts"
