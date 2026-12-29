@@ -122,6 +122,22 @@ git -C "$s/p" commit -qm 'PR copy'
 is "a PR's copy can be checked by sha" 0 settings=ok - -- bash -c 'git -C "$1/p" show HEAD:.maestro/project.conf | bash "$2/setting.sh" check --file -' _ "$s" "$wp"
 git -C "$s/w" checkout -q -- .maestro
 git -C "$s/w" checkout -q -b dev
+git -C "$s/p" push -q origin maestro/x maestro/x:feature
+for b in maestro/x feature; do
+	echo "Base branch: $b" >"$s/p/AGENTS.md"
+	is "a PR's notes naming $b never pick its own copy" 0 5 - -- st get 'Round cap'
+done
+rm "$s/p/AGENTS.md"
+echo 'Base branch: maestro/x' >"$s/w/AGENTS.md"
+is "a maestro/ branch is never the base" 0 5 - -- st get 'Round cap'
+rm "$s/w/AGENTS.md"
+git -C "$s/w" update-ref refs/keep refs/remotes/origin/main
+git -C "$s/w" update-ref -d refs/remotes/origin/main
+is "with no origin/main, a checkout off main is an error, not a source" 9 '' "no origin/main to read" -- st get 'Round cap'
+git -C "$s/w" checkout -q main
+is "with no origin/main, a checkout on main is read" 0 5 - -- st get 'Round cap'
+git -C "$s/w" checkout -q dev
+git -C "$s/w" update-ref refs/remotes/origin/main refs/keep
 conf "$s/w" 'Base branch: dev\nRound cap: 7\n'
 git -C "$s/w" commit -qam dev
 git -C "$s/w" push -q origin dev
@@ -137,7 +153,10 @@ conf "$s/w" 'Base brnach: dev\n'
 is "base-branch: a typo falls to the notes and says so" 0 old "project.conf has an error" -- bb
 rm "$s/w/AGENTS.md"
 is "base-branch: a typo with no notes line is 9, not a guess" 9 '' "unknown key: Base brnach" -- bb
-is "a hidden base reads the main checkout's copy" 9 '' "the main checkout's .maestro/project.conf: line 1" -- st check
+is "a hidden base off the default branch is an error" 9 '' "can't tell the base branch" -- st get 'Round cap'
+echo 'Base branch: maestro/x' >"$s/p/AGENTS.md"
+is "base-branch: a typo never falls to this worktree's notes" 9 '' "unknown key: Base brnach" -- bb
+rm "$s/p/AGENTS.md"
 conf "$s/w" 'Base branch: bad..ref\n'
 is "base-branch: a bad name in the file is 9" 9 '' "bad value for Base branch" -- bb
 conf "$s/w" 'Colour: red\n'
@@ -259,6 +278,24 @@ sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
 sg "a newer format refuses with 9" "$nones" 'Settings format: 2\n' 9 "sandbox: refused"
 sg "an unrelated typo still runs" "$nones" 'Colour: red\n' 0 "sandbox: ok none"
+rm -f "$s/w/AGENTS.md"
+for file in "$nones" 'Round cap: 2\n'; do
+	printf '%b' "$lists" >"$s/w/AGENTS.md"
+	git -C "$s/w" add AGENTS.md
+	sg "a stale worktree's none never clears the base's newer lists" "$nones" "$file" 1 "sandbox: refused"
+	sg "nor do a stale worktree's missing notes" '' "$file" 1 "sandbox: refused"
+	sg "the base's lists pass a clean value" '' "$file" 0 "sandbox: ok APP_DATA" postgres://localhost/test
+done
+echo 'Sandbox env: OLD' >"$s/w/AGENTS.md"
+(cd "$s/p" && : >AGENTS.md && APP_DATA=postgres://localhost/test bash "$wp/sandbox-guard.sh" -- echo RAN) >"$s/out" 2>"$s/err"
+if [ $? = 0 ] && grep -qx RAN "$s/out"; then ok "sandbox-guard: a main checkout behind origin adds no old entry"; else bad "sandbox-guard: a main checkout behind origin adds no old entry"; fi
+git -C "$s/w" checkout -q -- AGENTS.md
+git -C "$s/w" checkout -q -b maestro/z
+rm "$s/w/AGENTS.md"
+(cd "$s/p" && : >AGENTS.md && APP_DATA=$prod bash "$wp/sandbox-guard.sh" -- echo RAN) >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && [ ! -s "$s/out" ]; then ok "sandbox-guard: the base's lists come from origin"; else bad "sandbox-guard: the base's lists come from origin"; fi
+git -C "$s/w" checkout -qf main
+git -C "$s/w" rm -q AGENTS.md
 conf "$s/p" "$nones"
 sg "the PR's own copy never counts" '' '' 3 "sandbox: undeclared"
 

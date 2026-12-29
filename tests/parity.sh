@@ -71,7 +71,7 @@ mask() {
 one() { # one <out> <skills> <script> <args>...: run it once, masked
 	local out=$1 skills=$2 script=$3 c
 	shift 3
-	(cd "$s/p" && bash "$skills/$script" "$@" </dev/null) >"$s/1" 2>"$s/2"
+	(cd "$s/p" && env ${with[@]+"${with[@]}"} bash "$skills/$script" "$@" </dev/null) >"$s/1" 2>"$s/2"
 	{
 		echo "exit $?"
 		mask <"$s/1"
@@ -82,7 +82,7 @@ one() { # one <out> <skills> <script> <args>...: run it once, masked
 	} >"$out"
 	git -C "$s/w" worktree list --porcelain | sed -n 's/^worktree //p' | grep "^$TMPDIR/" | while IFS= read -r c; do git -C "$s/w" worktree remove --force "$c"; done
 }
-fail=0 n=0
+fail=0 n=0 with=()
 same() { # same <name> <exit both must give> <script> <args>...
 	local name=$1 code=$2
 	shift 2
@@ -150,6 +150,16 @@ same "sandbox-guard, production" 1 $wp/sandbox-guard.sh -- echo RAN
 export APP_DATA=$s/data
 same "sandbox-guard, clean" 0 $wp/sandbox-guard.sh -- echo RAN
 unset APP_DATA
+# Every word either script holds, as the caller's own variable: the guard
+# reads each and hands it to the command as it was.
+with=(APP_DATA="$s/data")
+words=$(cat "$old/$wp/sandbox-guard.sh" "$new/$wp/sandbox-guard.sh" | grep -oE '[a-z][a-z_]*' | sort -u)
+for w in $words; do with+=("$w=x"); done
+same "sandbox-guard, the command's variables" 0 $wp/sandbox-guard.sh -- sh -c 'env | grep "^[a-z][a-z_]*=" | sort'
+notes '' "Sandbox env: $(tr '\n' ' ' <<<"$words")\nProduction data: /srv/prod\n"
+same "sandbox-guard, vars named like its own" 1 $wp/sandbox-guard.sh -- echo RAN
+with=()
+notes '' 'Sandbox env: APP_DATA\nProduction data: /srv/prod\n'
 same "sandbox-guard, usage" 2 $wp/sandbox-guard.sh --
 notes 'Base branch: bad..ref\nRound cap: lots\nParallel QA: no\nPost-release check: nope\n' 'Sandbox env: none\n'
 same "base-branch, bad notes" 2 $wp/base-branch.sh

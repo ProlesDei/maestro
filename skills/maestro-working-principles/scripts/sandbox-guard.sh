@@ -8,7 +8,8 @@
 # each value space-separated:
 #   Sandbox env: DATA_DIR DATABASE_URL UPLOAD_BUCKET     (or: Sandbox env: none)
 #   Production data: /srv/app/data postgres://db.internal/app s3://app-uploads
-# Entries from both places add up, so none in one never clears the other's.
+# With a settings file, the lines in the base branch's agent notes count too.
+# Entries from every place add up, so none in one never clears another's.
 # Every VAR that line or the arguments name must be set, non-empty and clear of
 # each Production data entry: a value may not hold an entry as a whole token,
 # nor name its host and, when the entry has one, its database or bucket path
@@ -52,23 +53,38 @@ elif [ ! -f "$notes" ]; then
 	exit 2
 fi
 
-field() { # field <name>: every value on lines "<name>: ..." (a "- " or "* " bullet allowed)
+lines() { # lines <name> [<file>]: every value on lines "<name>: ..." (a "- " or "* " bullet allowed)
+	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" ${2+"$2"} | tr -d '`\r'
+}
+field() {
 	[ -n "$notes" ] || return 0
-	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" "$notes" | tr -d '`\r'
+	lines "$1" "$notes"
 }
 
-setting() {
-	bash "$(dirname "$0")/setting.sh" get "$1" || {
+# Local names only: a global here would replace the caller's variable of
+# that name, which may be one to check and which the command inherits.
+from_settings() {
+	local found v p none=''
+	found=$(bash "$(dirname "$0")/setting.sh" sandbox) || {
 		say refused
 		exit 9
 	}
+	for v in $(printf '%s\n' "$found" | lines 'Sandbox env'); do
+		declared=1
+		case " none ${vars[*]-} " in *" $v "*) continue ;; esac
+		valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
+		vars+=("$v")
+	done
+	for p in $(printf '%s\n' "$found" | lines 'Production data'); do
+		if [ "$p" = none ]; then none=1; continue; fi
+		case " ${prod[*]-} " in *" $p "*) ;; *) prod+=("$p") ;; esac
+	done
+	[ -z "$none" ] || [ ${#prod[@]} -gt 0 ] || prod=(none)
 }
-conf_env=$(setting 'Sandbox env') || exit
-conf_prod=$(setting 'Production data') || exit
 
 set -f
 declared=
-for v in $(field 'Sandbox env') $conf_env; do
+for v in $(field 'Sandbox env'); do
 	declared=1
 	[ "$v" = none ] && continue
 	valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
@@ -76,9 +92,7 @@ for v in $(field 'Sandbox env') $conf_env; do
 done
 prod=()
 for p in $(field 'Production data'); do prod+=("$p"); done
-for p in $conf_prod; do
-	[ "$p" = none ] && [ ${#prod[@]} -gt 0 ] || prod+=("$p")
-done
+from_settings
 set +f
 
 if [ -z "$declared" ] && [ ${#vars[@]} = 0 ]; then
