@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# setting.sh and the scripts that read .maestro/project.conf, in throwaway repos.
+set -u
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+wp=$repo/skills/maestro-working-principles/scripts
+qa=$repo/skills/maestro-qa-lead/scripts
+prep=$repo/skills/maestro-code-review/scripts/review-prep.sh
+s=$(mktemp -d)
+trap 'rm -rf "$s"' EXIT
+export HOME=$s GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export TMPDIR=$s/tmp FX=$s/fx
+mkdir -p "$TMPDIR" "$FX" "$s/bin"
+unset GH_REPO GH_HOST APP_DATA
+fail=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; sed 's/^/     /' "$s/out" "$s/err"; fail=1; }
+# is <name> <exit> <stdout, whole> <stderr part, or - for none> -- <command>...
+is() {
+	local name=$1 code=$2 out=$3 err=$4 rc
+	shift 5
+	"$@" >"$s/out" 2>"$s/err" </dev/null
+	rc=$?
+	if [ "$rc" = "$code" ] && [ "$(cat "$s/out")" = "$out" ] &&
+		{ if [ "$err" = - ]; then [ ! -s "$s/err" ]; else grep -qF -- "$err" "$s/err"; fi; }; then ok "$name"
+	else bad "$name (exit $rc, want $code)"; fi
+}
+get() { bash "$wp/setting.sh" get --file "$s/f" "$@"; }
+check() { bash "$wp/setting.sh" check --file "$s/f"; }
+file() { printf '%b' "$1" >"$s/f"; }
+
+# The parser, on a copy.
+file '# a comment\r\nSettings format: 1\r\n\r\nRound cap: 3\r\nSandbox env: A B\r\nSandbox env: C\r\nPost-release check: https://x.invalid/a#b:c\r\n'
+is "a good CRLF file checks out" 0 settings=ok - -- check
+is "CRLF is stripped" 0 3 - -- get 'Round cap'
+is "a list key repeats" 0 $'A B\nC' - -- get 'Sandbox env'
+is "a # and : in a value stay" 0 'https://x.invalid/a#b:c' - -- get 'Post-release check'
+is "a key not set prints nothing" 0 '' - -- get 'Parallel QA'
+file 'Round cap: 3'
+is "a last line with no newline counts" 0 3 - -- get 'Round cap'
+file ''
+is "an empty file checks out" 0 settings=ok - -- check
+file 'Production data: $(touch RAN) ; touch RAN\n'
+(cd "$s" && get 'Production data') >"$s/out" 2>"$s/err"
+if [ "$(cat "$s/out")" = '$(touch RAN) ; touch RAN' ] && [ ! -e "$s/RAN" ]; then ok "a value is text, never run"; else bad "a value is text, never run"; fi
+while IFS='|' read -r line key; do
+	file "$line\n"
+	is "bad: $line" 9 '' "line 1: " -- check
+	is "bad: $line fails $key" 9 '' "line 1: " -- get "$key"
+done <<'CASES'
+Round cap: 0|Round cap
+Round cap: 10|Round cap
+Round cap: 3 # note|Round cap
+Round cap:|Round cap
+round cap: 3|Round cap
+Ruond cap: 3|Round cap
+Round cap 3|Round cap
+- Round cap: 3|Round cap
+Parallel QA: maybe|Parallel QA
+Post-release check: ftp://x.invalid|Post-release check
+Post-release check: https://x.invalid/ now|Post-release check
+Base branch: bad..ref|Base branch
+Base branch: `dev`|Base branch
+Sandbox env: OK 1BAD|Sandbox env
+Production dta: /srv/x|Production data
+Production data: "/srv/x"|Production data
+Production data = /srv/x|Production data
+  # Round cap: 3|Round cap
+Settings format: one|Round cap
+Settings fromat: 2|Round cap
+CASES
+file 'Round cap: 3\nRound cap: 4\n'
+is "a single key set twice is an error" 9 '' "line 2: Round cap is already set on line 1" -- get 'Round cap'
+file 'Round cap: 3\nColour: red\n'
+is "an unrelated typo leaves a key readable, and warns" 0 3 "line 2: unknown key: Colour" -- get 'Round cap'
+is "an unrelated typo still fails the check" 9 '' "line 2: unknown key: Colour" -- check
+file 'Production dta: postgres://u:hunter2@db.invalid/app\nProduction data postgres://u:hunter2@db.invalid/app\n'
+check >"$s/out" 2>"$s/err"
+if [ $? = 9 ] && ! grep -q hunter2 "$s/err"; then ok "an error never prints a value"; else bad "an error never prints a value"; fi
+file 'Tests per change: required\nSettings format: 2\nRound cap: lots\n'
+is "a newer format says to update Maestro" 9 '' "update Maestro" -- check
+if [ "$(wc -l <"$s/err")" -eq 1 ] && ! grep -q 'unknown key\|bad value' "$s/err"; then ok "a newer format's keys are no typos"; else bad "a newer format's keys are no typos"; fi
+is "a newer format gives no value" 9 '' "update Maestro" -- get 'Round cap'
+is "an unknown key asked for is usage" 2 '' "no such key" -- get 'Colour'
+is "a missing --file is usage" 2 '' "no file" -- bash "$wp/setting.sh" check --file "$s/none"
+is "no command is usage" 2 '' usage -- bash "$wp/setting.sh"
+
+# Which copy counts: main checkout w, PR worktree p.
+git init -q --bare "$s/origin.git"
+git clone -q "$s/origin.git" "$s/w" 2>/dev/null
+cd "$s/w" || exit 1
+git checkout -q -b main
+echo one >a.txt
+git add a.txt
+git commit -qm base
+git push -q origin main
+git worktree add -q -b maestro/x "$s/p"
+conf() { # conf <dir> <text>: write its .maestro/project.conf
+	mkdir -p "$1/.maestro"
+	printf '%b' "$2" >"$1/.maestro/project.conf"
+}
+land() { # land <text>: what origin/main and the main checkout hold
+	conf "$s/w" "$1"
+	git -C "$s/w" add .maestro
+	git -C "$s/w" commit -qm conf --allow-empty
+	git -C "$s/w" push -q origin main
+}
+st() { (cd "$s/p" && bash "$wp/setting.sh" "$@"); }
+conf "$s/p" 'Round cap: 9\nParallel QA: yes\n'
+is "no file outside the PR is no settings" 0 settings=none - -- st check
+is "a PR's own copy never counts" 0 '' - -- st get 'Round cap'
+conf "$s/w" 'Round cap: 4\n'
+is "the main checkout's copy counts when origin/main has none" 0 4 - -- st get 'Round cap'
+git -C "$s/w" checkout -q -b maestro/y
+is "but not from a main checkout on a PR branch" 0 '' - -- st get 'Round cap'
+git -C "$s/w" checkout -q main
+land 'Round cap: 5\n'
+conf "$s/w" 'Round cap: 6\n'
+is "origin/main's copy beats the main checkout's" 0 5 - -- st get 'Round cap'
+is "a subfolder reads the same copy" 0 5 - -- bash -c 'mkdir -p "$1/p/sub" && cd "$1/p/sub" && bash "$2/setting.sh" get "Round cap"' _ "$s" "$wp"
+git -C "$s/p" add .maestro
+git -C "$s/p" commit -qm 'PR copy'
+is "a PR's copy can be checked by sha" 0 settings=ok - -- bash -c 'git -C "$1/p" show HEAD:.maestro/project.conf | bash "$2/setting.sh" check --file -' _ "$s" "$wp"
+git -C "$s/w" checkout -q -- .maestro
+git -C "$s/w" checkout -q -b dev
+conf "$s/w" 'Base branch: dev\nRound cap: 7\n'
+git -C "$s/w" commit -qam dev
+git -C "$s/w" push -q origin dev
+is "Base branch: in the main checkout picks origin/<base>'s copy" 0 7 - -- st get 'Round cap'
+is "--base picks another" 0 5 - -- st get --base main 'Round cap'
+
+# base-branch.sh
+bb() { (cd "$s/p" && bash "$wp/base-branch.sh"); }
+is "base-branch: the file sets it" 0 dev - -- bb
+echo 'Base branch: old' >"$s/w/AGENTS.md"
+is "base-branch: the file beats the notes and says so" 0 dev "using dev from .maestro/project.conf; AGENTS.md says old" -- bb
+conf "$s/w" 'Base brnach: dev\n'
+is "base-branch: a typo falls to the notes and says so" 0 old "project.conf has an error" -- bb
+rm "$s/w/AGENTS.md"
+is "base-branch: a typo with no notes line is 9, not a guess" 9 '' "unknown key: Base brnach" -- bb
+is "a hidden base reads the main checkout's copy" 9 '' "the main checkout's .maestro/project.conf: line 1" -- st check
+conf "$s/w" 'Base branch: bad..ref\n'
+is "base-branch: a bad name in the file is 9" 9 '' "bad value for Base branch" -- bb
+conf "$s/w" 'Colour: red\n'
+is "base-branch: an unrelated typo blocks nothing" 0 '' - -- bb
+git -C "$s/w" checkout -q -- .maestro
+git -C "$s/w" checkout -q main
+
+# preflight.sh
+cat >"$s/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$1 $2" in
+"api user") echo me ;;
+"pr view") if [[ $* == *--jq* ]]; then jq -r .headRefOid "$FX/pr.json"; else cat "$FX/pr.json"; fi ;;
+"api --paginate") cat "$FX/comments.json" ;;
+"auth status" | "api graphql" | 'api repos/{owner}/{repo}') ;;
+*) exit 9 ;;
+esac
+GH
+printf '#!/usr/bin/env bash\necho "$*" >>"$FX/curl"\nprintf 204\n' >"$s/bin/curl"
+chmod +x "$s/bin/gh" "$s/bin/curl"
+export PATH=$s/bin:$PATH MAESTRO_GH_MODE=graphql
+pf() { # pf <name> <want part>: exit 0 and the line
+	(cd "$s/p" && bash "$wp/preflight.sh") >"$s/out" 2>"$s/err"
+	if [ $? = 0 ] && grep -qF -- "$2" "$s/out"; then ok "preflight: $1"; else bad "preflight: $1"; fi
+}
+pf "a good file warns of nothing" base=main
+if ! grep -q setting "$s/out"; then ok "preflight: no settings line for a good file"; else bad "preflight: no settings line for a good file"; fi
+land 'Rond cap: 3\nColour: red\n'
+pf "a typo on the base branch warns and stops no session" "warning: setting: origin/main's .maestro/project.conf: line 1: unknown key: Rond cap"
+pf "each error gets its own line" "warning: setting: origin/main's .maestro/project.conf: line 2: unknown key: Colour"
+land 'Settings format: 2\nColour: red\n'
+pf "a newer format warns to update Maestro" "update Maestro"
+
+# review-prep.sh: the round cap and the file's class.
+echo two >"$s/p/a.txt"
+git -C "$s/p" commit -qam change
+git -C "$s/p" push -q origin maestro/x
+H=$(git -C "$s/p" rev-parse HEAD)
+jq -n --arg h "$H" '{number: 1, url: "https://example.invalid/pull/1", title: "t", body: "", state: "OPEN", isDraft: false,
+	headRefName: "maestro/x", headRefOid: $h, baseRefName: "main", isCrossRepository: false, mergeCommit: null}' >"$FX/pr.json"
+echo '[]' >"$FX/comments.json"
+rp() { # rp <name> <notes> <settings file> <round cap> <settings_warn part, or - for none>
+	local got
+	rm -f "$s/w/AGENTS.md"
+	[ -z "$2" ] || echo "$2" >"$s/w/AGENTS.md"
+	land "$3"
+	(cd "$s/p" && bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+	got=$(sed -n 's/^settings_warn=//p' "$s/out")
+	if grep -qx "round_cap=$4" "$s/out" && if [ "$5" = - ]; then [ -z "$got" ]; else [[ $got == *"$5"* ]]; fi; then ok "review-prep: $1"; else bad "review-prep: $1"; fi
+	git -C "$s/w" worktree prune
+}
+rp "a lower cap in the file holds" '' 'Round cap: 1\n' 1 -
+rp "a raised cap says so" '' 'Round cap: 5\n' 5 "raises Round cap from 2 to 5"
+rp "the notes' lower cap wins and says so" 'Round cap: 3' 'Round cap: 5\n' 3 "the lower wins"
+rp "the file's lower cap wins and says so" 'Round cap: 5' 'Round cap: 3\n' 3 "the lower wins"
+rp "a typo never loosens the cap" 'Round cap: 5' 'Round cpa: 1\n' 2 "line 1: unknown key: Round cpa"
+rp "an unrelated typo leaves the notes' cap" 'Round cap: 5' 'Colour: red\n' 5 "unknown key: Colour"
+rp "a newer format says to update" '' 'Settings format: 2\nRound cap: 5\n' 2 "update Maestro"
+files=$(sed -n 's/^C=//p' "$s/out")/files.txt
+if grep -q $'\.maestro/project.conf\tagent-text$' "$files" && ! grep -qx tier2_paths=0 "$s/out"; then
+	ok "review-prep: .maestro/project.conf is agent-text"
+else bad "review-prep: .maestro/project.conf is agent-text"; fi
+rm -f "$s/w/AGENTS.md"
+conf "$s/w" 'Base brnach: dev\n'
+(cd "$s/p" && bash "$prep" 1) >"$s/out" 2>"$s/err"
+if [ $? = 9 ] && grep -q 'pass the base branch' "$s/err"; then ok "review-prep: a hidden base branch is exit 9"; else bad "review-prep: a hidden base branch is exit 9"; fi
+(cd "$s/p" && bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+if [ $? = 0 ] && grep -qx stop=none "$s/out"; then ok "review-prep: naming the base branch still works"; else bad "review-prep: naming the base branch still works"; fi
+
+# qa-gate.sh
+qg() { # qg <name> <notes> <settings file> <exit> <stdout part> <stderr part, or ->
+	local rc
+	rm -f "$s/w/AGENTS.md"
+	[ -z "$2" ] || echo "$2" >"$s/w/AGENTS.md"
+	land "$3"
+	(cd "$s/p" && bash "$qa/qa-gate.sh" 1 "$H" no) >"$s/out" 2>"$s/err"
+	rc=$?
+	if [ "$rc" = "$4" ] && grep -qF -- "$5" "$s/out" && if [ "$6" = - ]; then [ ! -s "$s/err" ]; else grep -qF -- "$6" "$s/err"; fi; then ok "qa-gate: $1"; else bad "qa-gate: $1 (exit $rc)"; fi
+}
+qg "the file alone allows parallel QA and is named" '' 'Parallel QA: yes\n' 0 "qa_start=parallel: .maestro/project.conf says" -
+qg "the notes' no beats the file's yes" 'Parallel QA: no' 'Parallel QA: yes\n' 3 qa_start=wait "differ on Parallel QA"
+qg "the file's no beats the notes' yes" 'Parallel QA: yes' 'Parallel QA: no\n' 3 qa_start=wait "differ on Parallel QA"
+qg "both yes is parallel" 'Parallel QA: yes' 'Parallel QA: yes\n' 0 "the agent notes say" -
+qg "a typo waits, and never exits 1" 'Parallel QA: yes' 'Paralel QA: no\n' 3 qa_start=wait "unknown key: Paralel QA"
+qg "an unrelated typo leaves the notes' yes" 'Parallel QA: yes' 'Colour: red\n' 0 qa_start=parallel "unknown key: Colour"
+
+# post-release.sh
+pr() { # pr <name> <notes> <settings file> <URL asked for, or none> <stderr part>
+	rm -f "$s/w/AGENTS.md" "$FX/curl"
+	[ -z "$2" ] || echo "$2" >"$s/w/AGENTS.md"
+	land "$3"
+	(cd "$s/p" && set -euo pipefail && source "$qa/post-release.sh" && url=$(post_release_url) && post_release_report "$url") >"$s/out" 2>"$s/err"
+	if [ $? = 0 ] && if [ "$4" = none ]; then [ ! -e "$FX/curl" ]; else grep -q -- "-- $4\$" "$FX/curl"; fi && grep -qF -- "$5" "$s/err"; then ok "post-release: $1"; else bad "post-release: $1"; fi
+}
+pr "the file's URL is asked" '' 'Post-release check: https://a.invalid/\n' https://a.invalid/ "check: pass"
+pr "the file's URL beats the notes' and says so" 'Post-release check: https://b.invalid/' 'Post-release check: https://a.invalid/\n' https://a.invalid/ "AGENTS.md has another"
+pr "a bad file keeps the notes' URL under set -e" 'Post-release check: https://b.invalid/' 'Post-relaese check: https://a.invalid/\n' https://b.invalid/ "unknown key: Post-relaese check"
+pr "a bad file with no notes URL warns and exits 0" '' 'Post-release check: nope\n' none "bad value for Post-release check"
+
+# sandbox-guard.sh: the file and the notes add up.
+prod=postgres://db.invalid/app
+sg() { # sg <name> <notes> <settings file> <exit> <last stderr line> [APP_DATA]
+	local rc
+	printf '%b' "$2" >"$s/p/AGENTS.md"
+	land "$3"
+	(cd "$s/p" && export APP_DATA="${6-$prod}" && bash "$wp/sandbox-guard.sh" -- echo RAN) >"$s/out" 2>"$s/err"
+	rc=$?
+	if [ "$rc" = "$4" ] && [ "$(tail -n 1 "$s/err")" = "$5" ] && if [ "$4" = 0 ]; then grep -qx RAN "$s/out"; else [ ! -s "$s/out" ]; fi; then ok "sandbox-guard: $1"; else bad "sandbox-guard: $1 (exit $rc)"; fi
+}
+lists="Sandbox env: APP_DATA\nProduction data: $prod\n"
+nones='Sandbox env: none\nProduction data: none\n'
+sg "none in the file never clears the notes' lists" "$lists" "$nones" 1 "sandbox: refused"
+sg "none in the notes never clears the file's lists" "$nones" "$lists" 1 "sandbox: refused"
+sg "the file adds a var to the notes'" "Sandbox env: none\nProduction data: $prod\n" 'Sandbox env: APP_DATA\n' 1 "sandbox: refused"
+sg "the file adds an entry to the notes'" 'Sandbox env: APP_DATA\nProduction data: /srv/x\n' "Production data: $prod\n" 1 "sandbox: refused"
+sg "a clean value passes both lists" "$lists" 'Production data: s3://bucket\n' 0 "sandbox: ok APP_DATA" postgres://localhost/test
+sg "the file's none alone runs" '' "$nones" 0 "sandbox: ok none"
+sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
+sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
+sg "a newer format refuses with 9" "$nones" 'Settings format: 2\n' 9 "sandbox: refused"
+sg "an unrelated typo still runs" "$nones" 'Colour: red\n' 0 "sandbox: ok none"
+conf "$s/p" "$nones"
+sg "the PR's own copy never counts" '' '' 3 "sandbox: undeclared"
+
+[ "$fail" = 0 ] && echo "ok: settings"
+exit "$fail"

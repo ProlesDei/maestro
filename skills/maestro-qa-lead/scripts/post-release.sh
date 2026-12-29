@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 
+post_release_dir=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+
 post_release_url() {
-	local top mainwt file url
+	local top mainwt file url set
+	set=$(bash "$post_release_dir/../../maestro-working-principles/scripts/setting.sh" get 'Post-release check') || set=
 	top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
 	mainwt=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 	for file in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.md"; do
@@ -12,8 +15,13 @@ post_release_url() {
 			sub(/[[:space:]]+$/, "")
 			if (length) { print; exit }
 		}' "$file")
-		[[ -z $url ]] || { printf '%s\n' "$url"; return; }
+		[[ -n $url ]] || continue
+		[[ -z $set || $set == "$url" ]] ||
+			echo "post-release: using .maestro/project.conf's Post-release check; ${file##*/} has another" >&2
+		printf '%s\n' "${set:-$url}"
+		return
 	done
+	[[ -z $set ]] || printf '%s\n' "$set"
 }
 
 post_release_report() {

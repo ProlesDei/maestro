@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -u
 warn() { printf 'warning: %s\n' "$*"; }
+warn_lines() { while IFS= read -r line; do [[ -z $line ]] || warn "$line"; done; }
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 if [[ $(<"$scripts/workflow") != default ]]; then exec bash "$scripts/workflow.sh" check; fi
 export GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
@@ -40,7 +41,9 @@ else
 	warn "$forge"
 fi
 
-if base=$(bash "$scripts/base-branch.sh" 2>&1); then
+issue=$(bash "$scripts/base-branch.sh" 2>&1 >/dev/null)
+if base=$(bash "$scripts/base-branch.sh" 2>/dev/null); then
+	warn_lines <<<"$issue"
 	base=${base:-main}
 	printf 'base=%s\n' "$base"
 	printf -v quoted %q "$base"
@@ -53,8 +56,9 @@ if base=$(bash "$scripts/base-branch.sh" 2>&1); then
 		warn "HEAD lacks the latest $base. On a ticket branch run sync-main.sh $quoted."
 	fi
 else
-	warn "$base"
+	warn_lines <<<"$issue"
 fi
+bash "$scripts/setting.sh" check 2>&1 >/dev/null | warn_lines
 
 if ! command -v playwright-cli >/dev/null 2>&1; then
 	found='not found'

@@ -36,7 +36,8 @@
 # Run it inside the repo, any worktree. Needs git 2.38+, gh and jq. Earlier
 # verdicts come from the PR's comments. Exit 2: bad target; 3: branch
 # lookup found no PR; 7: origin isn't on GitHub or gh is missing
-# (on-github.sh); 1: any other failure.
+# (on-github.sh); 9: an error in the main checkout's .maestro/project.conf
+# may hide the base branch, so pass [base]; 1: any other failure.
 set -euo pipefail
 
 die() { echo "review-prep: $2" >&2; exit "$1"; }
@@ -75,8 +76,10 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # The base branch: the argument, else the one the agent notes declare in
 # a "Base branch: <name>" line, else the remote's default branch.
 declared=
-[ -n "$main" ] || declared=$(bash "$here/../../maestro-working-principles/scripts/base-branch.sh") ||
+[ -n "$main" ] || declared=$(bash "$here/../../maestro-working-principles/scripts/base-branch.sh") || {
+	[ $? != 9 ] || die 9 "no base branch; fix .maestro/project.conf, or pass the base branch after $target"
 	die 2 "the agent notes' Base branch: line names no valid branch"
+}
 main=${main:-$declared}
 if [ -z "$main" ]; then
 	# The main branch, from the remote's default branch, never the PR's tree:
@@ -131,6 +134,7 @@ class() {
 	*/agents.md | */agent.md | */agents.override.md | */claude.md | */claude.local.md | \
 		*/gemini.md | */conventions.md | */.cursorrules | */.windsurfrules | */.clinerules | \
 		*/.clinerules/* | */.mcp.json | */skills/* | */prompts/* | */prompt/* | */agents/* | \
+		/.maestro/project.conf | \
 		/.claude/* | /.agents/* | /.codex/* | /.cursor/* | /.gemini/* | \
 		/.windsurf/* | /.kiro/* | /.junie/* | /.roo/* | /.continue/* | /.amazonq/* | /.aider* | \
 		/.github/copilot-instructions.md | /.github/instructions/* | /.github/chatmodes/* | \
@@ -457,11 +461,28 @@ else
 fi
 # round_cap: review Kickbacks before a NO-GO must escalate, the one
 # number every skill reads: 2, or the agent notes' line `Round cap: <n>`,
-# 1 to 9.
-round_cap=2 re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
+# 1 to 9. A Round cap: in .maestro/project.conf (setting.sh) counts too:
+# the lower of the two wins, and an error in the file that may hide it
+# caps at 2. settings_warn, printed only when there is one, names each
+# settings error, a file that disagrees with the notes or raises the cap.
+round_cap=2 noted='' re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
 if [[ $rules =~ $re ]]; then
 	round_cap=${BASH_REMATCH[2]}
 	[[ $round_cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $round_cap isn't 1 to 9"
+	noted=$round_cap
+fi
+setting() { bash "$here/../../maestro-working-principles/scripts/setting.sh" "$1" --base "$main" "${@:2}"; }
+settings_warn=$(setting check 2>&1 >/dev/null | tr '\n' ';' || true)
+settings_warn=${settings_warn%;}
+if ! cap=$(setting get 'Round cap' 2>/dev/null); then
+	[ "$round_cap" -le 2 ] || round_cap=2
+elif [ -n "$cap" ]; then
+	if [ -n "$noted" ] && [ "$cap" != "$noted" ]; then
+		settings_warn+="${settings_warn:+;}Round cap is $cap in .maestro/project.conf and $noted in the agent notes; the lower wins"
+	elif [ -z "$noted" ] && [ "$cap" -gt 2 ]; then
+		settings_warn+="${settings_warn:+;}.maestro/project.conf raises Round cap from 2 to $cap"
+	fi
+	[ -n "$noted" ] && [ "$noted" -lt "$cap" ] || round_cap=$cap
 fi
 # rounds_left: review Kickbacks left before a NO-GO must escalate. A
 # Kickback is any NO-GO form the skills read: post-verdict.sh's
@@ -590,6 +611,7 @@ fi
 		echo "qa_last_main=${qa_main:-none}"
 	fi
 	echo "round_cap=$round_cap"
+	[ -z "$settings_warn" ] || echo "settings_warn=$settings_warn"
 	echo "rounds_left=$rounds_left"
 	echo "kicked=${kicked:-none}"
 	echo "rounds=$rounds"

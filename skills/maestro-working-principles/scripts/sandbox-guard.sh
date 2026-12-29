@@ -4,9 +4,11 @@
 #   sandbox-guard.sh [--notes <file>] [VAR ...] [-- <command> [args]]
 #
 # Reads two lines from the agent notes (--notes, else AGENTS.md, else
-# CLAUDE.md at the repo root), each value space-separated:
+# CLAUDE.md at the repo root) and from .maestro/project.conf (setting.sh),
+# each value space-separated:
 #   Sandbox env: DATA_DIR DATABASE_URL UPLOAD_BUCKET     (or: Sandbox env: none)
 #   Production data: /srv/app/data postgres://db.internal/app s3://app-uploads
+# Entries from both places add up, so none in one never clears the other's.
 # Every VAR that line or the arguments name must be set, non-empty and clear of
 # each Production data entry: a value may not hold an entry as a whole token,
 # nor name its host and, when the entry has one, its database or bucket path
@@ -16,7 +18,8 @@
 # symlinks resolve. With a command, runs it only when all pass. Prints names
 # and entry numbers, never a value. Its own last line, on stderr: sandbox: ok |
 # refused | undeclared. Exit 0 (or the command's code); 1 refused; 2 bad usage;
-# 3 undeclared. Bash 3.2 safe.
+# 3 undeclared; 9 refused, since an error in .maestro/project.conf may hide
+# either line. Bash 3.2 safe.
 set -u
 
 say() { printf 'sandbox: %s\n' "$*" >&2; }
@@ -54,9 +57,18 @@ field() { # field <name>: every value on lines "<name>: ..." (a "- " or "* " bul
 	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" "$notes" | tr -d '`\r'
 }
 
+setting() {
+	bash "$(dirname "$0")/setting.sh" get "$1" || {
+		say refused
+		exit 9
+	}
+}
+conf_env=$(setting 'Sandbox env') || exit
+conf_prod=$(setting 'Production data') || exit
+
 set -f
 declared=
-for v in $(field 'Sandbox env'); do
+for v in $(field 'Sandbox env') $conf_env; do
 	declared=1
 	[ "$v" = none ] && continue
 	valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
@@ -64,6 +76,9 @@ for v in $(field 'Sandbox env'); do
 done
 prod=()
 for p in $(field 'Production data'); do prod+=("$p"); done
+for p in $conf_prod; do
+	[ "$p" = none ] && [ ${#prod[@]} -gt 0 ] || prod+=("$p")
+done
 set +f
 
 if [ -z "$declared" ] && [ ${#vars[@]} = 0 ]; then
