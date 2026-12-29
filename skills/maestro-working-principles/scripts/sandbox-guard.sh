@@ -65,7 +65,7 @@ field() {
 # that name, which may be one to check and which the command inherits.
 from_settings() {
 	local found v p none=''
-	found=$(bash "$(dirname "$0")/setting.sh" sandbox) || {
+	found=$(bash "$(dirname "$0")/setting.sh" lines 'Sandbox env' 'Production data') || {
 		say refused
 		exit 9
 	}

@@ -7,10 +7,11 @@
 #     Prints settings=ok or settings=none. To check a copy, a PR's too,
 #     without using it:
 #       git show <sha>:.maestro/project.conf | setting.sh check --file -
-#   setting.sh sandbox [--base <branch>]
-#     For sandbox-guard.sh: the file's Sandbox env: and Production data:
-#     lines, then those of the base branch's agent notes. Nothing with no
-#     file.
+#   setting.sh lines [--base <branch>] <key>...
+#     For sandbox-guard.sh and qa-gate.sh. Nothing with no file, else
+#     "# .maestro/project.conf" and its lines for the keys, then
+#     "# agent notes" and the base branch's: per key, those of its
+#     AGENTS.md, else of its CLAUDE.md, links followed.
 #
 # The file holds one "Key: value" per line. It is parsed as text, never
 # run. A # opens a comment only as a line's first character. Keys:
@@ -25,9 +26,11 @@
 # With no --file it reads origin/<base>'s copy as last fetched, else the
 # main checkout's while that is on <base>. Any other copy may be a PR's
 # own: it never counts, and with no origin/<base> to read it is an error.
-# <base> is --base, else what the main checkout declares (base-branch.sh;
-# never this worktree's notes, nor a maestro/ branch), else origin/HEAD's,
-# else main.
+# <base> is --base, else what the remote's default branch declares in its
+# own copy of the file or its agent notes, else that default branch
+# (origin/HEAD, else main). The main checkout may hold a PR, so the base it
+# names alone is not trusted: the default branch's file is read, with a
+# stderr line, or with none there, any other file is an error.
 #
 # Each error is one stderr line that names the line and never its value.
 # Exit 0; 2: usage; 9: a settings error. get exits 9 only when the error
@@ -41,30 +44,62 @@ set -u
 conf=.maestro/project.conf
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 usage() {
-	echo 'usage: setting.sh get [--base <branch> | --file <file|->] <key> | check [--base <branch> | --file <file|->] | sandbox [--base <branch>]' >&2
+	echo 'usage: setting.sh get [--base <branch> | --file <file|->] <key> | check [--base <branch> | --file <file|->] | lines [--base <branch>] <key>...' >&2
 	exit 2
 }
 fail() { echo "setting: $1" >&2; exit 9; }
 
-cmd=${1-} base='' file='' key='' checkout=''
-case $cmd in get | check | sandbox) shift ;; *) usage ;; esac
+cmd=${1-} base='' file='' keys=';' checkout=''
+case $cmd in get | check | lines) shift ;; *) usage ;; esac
 while [ $# -gt 0 ]; do
 	case $1 in
 	--base) [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$file" ] || usage; base=$2; shift 2 ;;
 	--file) [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$base" ] || usage; file=$2; shift 2 ;;
-	*) [ "$cmd" = get ] && [ -z "$key" ] || usage; key=$1; shift ;;
+	'Settings format' | 'Base branch' | 'Round cap' | 'Parallel QA' | 'Post-release check' | 'Sandbox env' | 'Production data')
+		case $cmd$keys in 'get;' | lines*) keys="$keys$1;"; shift ;; *) usage ;; esac ;;
+	-* | '') usage ;;
+	*) echo "setting: no such key: $1" >&2; exit 2 ;;
 	esac
 done
-if [ "$cmd" = get ]; then
-	case $key in
-	'Settings format' | 'Base branch' | 'Round cap' | 'Parallel QA' | 'Post-release check' | 'Sandbox env' | 'Production data') ;;
-	*) echo "setting: no such key: $key" >&2; exit 2 ;;
-	esac
-fi
-
-[ "$cmd" != sandbox ] || [ -z "$file" ] || usage
+case $cmd$keys in 'get;' | 'lines;') usage ;; esac
+[ "$cmd" != lines ] || [ -z "$file" ] || usage
 
 none() { [ "$cmd" != check ] || echo settings=none; exit 0; }
+# at <commit> <path>: text is the file's there, a link followed as a
+# checkout follows it; 1 when there is none, 2 when it can't be read.
+at() {
+	local found
+	git rev-parse -q --verify "$1:$2" >/dev/null 2>&1 || return 1
+	found=$(printf '%s\n' "$1:$2" | git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' 2>/dev/null)
+	case $found in
+	dangling* | loop* | notdir* | *' tree') return 1 ;;
+	*' blob') text=$(git cat-file blob "${found% blob}" 2>/dev/null | LC_ALL=C tr -d '\r'; exit "${PIPESTATUS[0]}") || return 2 ;;
+	*) return 2 ;;
+	esac
+}
+# noted <key>: its lines in text, agent notes, as "Key: value".
+noted() {
+	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" '{
+		sub(/^[ \t]*[-*]?[ \t]*/, "")
+		if (key == "Parallel QA") sub(/^\140/, "")
+		if (index($0, key ":") != 1) next
+		v = substr($0, length(key) + 2)
+		gsub(/[\140\r]/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)
+		if (v != "") print key ": " v
+	}'
+}
+# declared <commit>: base is the one its file or its agent notes name.
+declared() {
+	local f
+	if at "$1" "$conf"; then
+		base=$(printf '%s\n' "$text" | bash "$scripts/setting.sh" get --file - 'Base branch' 2>/dev/null) || base=
+	fi
+	for f in AGENTS.md CLAUDE.md; do
+		[ -z "$base" ] && at "$1" "$f" || continue
+		base=$(noted 'Base branch' | awk 'NR == 1 { print $3 }')
+	done
+	[ -z "$base" ] || git check-ref-format "refs/heads/$base" || base=
+}
 read_file() { text=$(LC_ALL=C tr -d '\r' <"$1") || fail "can't read $src"; }
 if [ "$file" = - ]; then
 	src=stdin
@@ -78,24 +113,33 @@ else
 	[ -n "$mainwt" ] || none
 	on=$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)
 	if [ -z "$base" ]; then
-		base=$(cd "$mainwt" && bash "$scripts/base-branch.sh" 2>/dev/null)
-		rc=$?
-		case $base in maestro/*) base= ;; esac
-		[ -n "$base" ] || base=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)
-		base=${base#refs/remotes/origin/}
-		base=${base:-main}
-		[ $rc != 9 ] || [ "$on" = "$base" ] ||
-			fail "can't tell the base branch: the main checkout's $conf has an error; fix it there, or add a Base branch: line to the main checkout's agent notes"
+		default=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)
+		default=${default#refs/remotes/origin/}
+		default=${default:-main}
+		tip=$(git rev-parse -q --verify "refs/remotes/origin/$default^{commit}" 2>/dev/null)
+		[ -z "$tip" ] || declared "$tip"
+		if [ -z "$base" ]; then
+			base=$default
+			other=$(cd "$mainwt" && bash "$scripts/base-branch.sh" 2>/dev/null)
+			[ $? != 9 ] || [ "$on" = "$default" ] || other='?'
+			why="origin/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to origin/$default's agent notes, or run git remote set-head origin <base>"
+			if [ -z "$other" ] || [ "$other" = "$default" ]; then :
+			elif git rev-parse -q --verify "$tip:$conf" >/dev/null 2>&1; then
+				echo "setting: using origin/$default's $conf: $why" >&2
+			elif [ -f "$mainwt/$conf" ] || git rev-parse -q --verify "refs/remotes/origin/$other:$conf" >/dev/null 2>&1; then
+				fail "$why"
+			fi
+		fi
 	fi
 	tip=$(git rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)
-	if [ -n "$tip" ] && blob=$(git rev-parse -q --verify "$tip:$conf" 2>/dev/null); then
-		src="origin/$base's $conf"
-		text=$(git cat-file blob "$blob" 2>/dev/null | LC_ALL=C tr -d '\r'; exit "${PIPESTATUS[0]}") || fail "can't read $src"
-	else
+	src="origin/$base's $conf" rc=1
+	[ -z "$tip" ] || { at "$tip" "$conf"; rc=$?; }
+	[ $rc != 2 ] || fail "can't read $src"
+	if [ $rc = 1 ]; then
 		[ -f "$mainwt/$conf" ] || none
 		if [ "$on" != "$base" ]; then
 			[ -z "$tip" ] || none
-			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; fetch it"
+			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; run git fetch origin, then git remote set-head origin -a"
 		fi
 		src="the main checkout's $conf"
 		read_file "$mainwt/$conf"
@@ -158,8 +202,12 @@ values='' errors='' hit=''
 bad() {
 	errors=1
 	echo "setting: $src: $2" >&2
-	case $1 in *";$key;"* | *';Settings format;'*) hit=1 ;; esac
-	case $cmd$1 in sandbox*';Sandbox env;'* | sandbox*';Production data;'*) hit=1 ;; esac
+	local rest=${keys#;}
+	case $1 in *';Settings format;'*) hit=1 ;; esac
+	while [ -n "$rest" ]; do
+		case $1 in *";${rest%%;*};"*) hit=1 ;; esac
+		rest=${rest#*;}
+	done
 }
 while IFS= read -r record; do
 	[ -n "$record" ] || continue
@@ -170,10 +218,11 @@ while IFS= read -r record; do
 		bad "$k" "$v"
 	elif [ "$k" = 'Base branch' ] && ! git check-ref-format "refs/heads/$v"; then
 		bad ";$k;" "line $at: bad value for $k"
-	elif [ "$k" = "$key" ]; then
-		values=$values$v$'\n'
-	elif [ "$cmd" = sandbox ]; then
-		case $k in 'Sandbox env' | 'Production data') values="$values$k: $v"$'\n' ;; esac
+	else
+		case $cmd$keys in
+		get*";$k;"*) values=$values$v$'\n' ;;
+		lines*";$k;"*) values="$values$k: $v"$'\n' ;;
+		esac
 	fi
 done <<<"$records"
 
@@ -183,27 +232,25 @@ if [ "$cmd" = check ]; then
 	exit 0
 fi
 [ -z "$hit" ] || exit 9
-printf '%s' "$values"
-[ "$cmd" = sandbox ] || exit 0
+[ "$cmd" = lines ] || { printf '%s' "$values"; exit 0; }
 
-# The base branch's notes, picked as sandbox-guard.sh picks a checkout's.
-lists() {
-	LC_ALL=C sed -n -e '/^[[:space:]]*[-*]\{0,1\}[[:space:]]*Sandbox env:/p' \
-		-e '/^[[:space:]]*[-*]\{0,1\}[[:space:]]*Production data:/p'
-}
-if [ -n "$tip" ]; then
-	for f in AGENTS.md CLAUDE.md; do
-		blob=$(git rev-parse -q --verify "$tip:$f" 2>/dev/null) || continue
-		text=$(git cat-file blob "$blob" 2>/dev/null) || fail "can't read origin/$base's $f"
-		printf '%s\n' "$text" | lists
-		break
+printf '# %s\n%s# agent notes\n' "$conf" "$values"
+keys=${keys#;}
+while [ -n "$keys" ]; do
+	k=${keys%%;*} keys=${keys#*;}
+	for from in tip checkout; do
+		for f in AGENTS.md CLAUDE.md; do
+			if [ $from = tip ]; then
+				[ -n "$tip" ] || continue
+				at "$tip" "$f"
+				case $? in 1) continue ;; 2) fail "can't read origin/$base's $f" ;; esac
+			else
+				[ -n "$checkout" ] && [ -f "$mainwt/$f" ] || continue
+				text=$(<"$mainwt/$f") || fail "can't read the main checkout's $f"
+			fi
+			found=$(noted "$k")
+			[ -z "$found" ] || { printf '%s\n' "$found"; break; }
+		done
 	done
-fi
-if [ -n "$checkout" ]; then
-	for f in AGENTS.md CLAUDE.md; do
-		[ -f "$mainwt/$f" ] || continue
-		lists <"$mainwt/$f" || fail "can't read the main checkout's $f"
-		break
-	done
-fi
+done
 exit 0

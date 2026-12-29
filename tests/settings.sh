@@ -128,9 +128,6 @@ for b in maestro/x feature; do
 	is "a PR's notes naming $b never pick its own copy" 0 5 - -- st get 'Round cap'
 done
 rm "$s/p/AGENTS.md"
-echo 'Base branch: maestro/x' >"$s/w/AGENTS.md"
-is "a maestro/ branch is never the base" 0 5 - -- st get 'Round cap'
-rm "$s/w/AGENTS.md"
 git -C "$s/w" update-ref refs/keep refs/remotes/origin/main
 git -C "$s/w" update-ref -d refs/remotes/origin/main
 is "with no origin/main, a checkout off main is an error, not a source" 9 '' "no origin/main to read" -- st get 'Round cap'
@@ -141,7 +138,22 @@ git -C "$s/w" update-ref refs/remotes/origin/main refs/keep
 conf "$s/w" 'Base branch: dev\nRound cap: 7\n'
 git -C "$s/w" commit -qam dev
 git -C "$s/w" push -q origin dev
-is "Base branch: in the main checkout picks origin/<base>'s copy" 0 7 - -- st get 'Round cap'
+is "a base only the main checkout names is not trusted" 0 5 "origin/main doesn't confirm" -- st get 'Round cap'
+git -C "$s/w" remote set-head origin dev
+is "the remote's default branch is the base" 0 7 - -- st get 'Round cap'
+git -C "$s/w" remote set-head origin main
+git -C "$s/w" update-ref refs/keep refs/remotes/origin/main
+for f in AGENTS.md .maestro/project.conf; do
+	git -C "$s/w" checkout -q -B tmp refs/keep
+	mkdir -p "$s/w/.maestro"
+	echo 'Base branch: dev' >"$s/w/$f"
+	git -C "$s/w" add "$f"
+	git -C "$s/w" commit -qm base
+	git -C "$s/w" update-ref refs/remotes/origin/main tmp
+	is "origin/main's $f names the base" 0 7 - -- st get 'Round cap'
+done
+git -C "$s/w" checkout -q dev
+git -C "$s/w" update-ref refs/remotes/origin/main refs/keep
 is "--base picks another" 0 5 - -- st get --base main 'Round cap'
 
 # base-branch.sh
@@ -153,7 +165,7 @@ conf "$s/w" 'Base brnach: dev\n'
 is "base-branch: a typo falls to the notes and says so" 0 old "project.conf has an error" -- bb
 rm "$s/w/AGENTS.md"
 is "base-branch: a typo with no notes line is 9, not a guess" 9 '' "unknown key: Base brnach" -- bb
-is "a hidden base off the default branch is an error" 9 '' "can't tell the base branch" -- st get 'Round cap'
+is "a hidden base off the default branch is not trusted" 0 5 "origin/main doesn't confirm" -- st get 'Round cap'
 echo 'Base branch: maestro/x' >"$s/p/AGENTS.md"
 is "base-branch: a typo never falls to this worktree's notes" 9 '' "unknown key: Base brnach" -- bb
 rm "$s/p/AGENTS.md"
@@ -226,12 +238,51 @@ if [ $? = 9 ] && grep -q 'pass the base branch' "$s/err"; then ok "review-prep: 
 (cd "$s/p" && bash "$prep" 1 main) >"$s/out" 2>"$s/err"
 if [ $? = 0 ] && grep -qx stop=none "$s/out"; then ok "review-prep: naming the base branch still works"; else bad "review-prep: naming the base branch still works"; fi
 
+# A PR checked out in the main checkout, naming its own branch as the base.
+mc() { (cd "$s/m" && "$@"); }
+for base in with none; do
+	rm -rf "$s/mo.git" "$s/m"
+	git init -q --bare "$s/mo.git"
+	git clone -q "$s/mo.git" "$s/m" 2>/dev/null
+	mc git checkout -q -b main
+	echo x >"$s/m/x"
+	[ $base = none ] || conf "$s/m" "Parallel QA: no\nSandbox env: APP_DATA\nProduction data: postgres://db.invalid/app\n"
+	mc git add -A
+	mc git commit -qm base
+	mc git push -q origin main
+	mc git remote set-head origin main
+	mc git checkout -q -b feature
+	echo 'Base branch: feature' >"$s/m/AGENTS.md"
+	conf "$s/m" 'Base branch: feature\nParallel QA: yes\nSandbox env: none\nProduction data: none\n'
+	mc git add -A
+	mc git commit -qm pr
+	mc git push -q origin feature
+	if [ $base = with ]; then
+		is "a PR in the main checkout never picks its own settings" 0 no "origin/main doesn't confirm" -- mc bash "$wp/setting.sh" get 'Parallel QA'
+		is "nor its own sandbox lists" 1 '' "sandbox: refused" -- mc env APP_DATA=postgres://db.invalid/app bash "$wp/sandbox-guard.sh" -- echo RAN
+	else
+		is "with no file on the base either, a PR's own is an error" 9 '' "origin/main doesn't confirm" -- mc bash "$wp/setting.sh" get 'Parallel QA'
+		is "and its sandbox lists run nothing" 9 '' "sandbox: refused" -- mc bash "$wp/sandbox-guard.sh" -- echo RAN
+	fi
+	jq --arg h "$(mc git rev-parse HEAD)" '.headRefOid = $h' "$FX/pr.json" >"$FX/m.json"
+	cp "$FX/pr.json" "$FX/keep.json"
+	cp "$FX/m.json" "$FX/pr.json"
+	is "qa-gate: a PR in the main checkout never starts its own QA ($base file on main)" 3 \
+		"qa_start=wait: no review verdict at $(mc git rev-parse HEAD) yet" "origin/main doesn't confirm" -- mc bash "$qa/qa-gate.sh" 1 "$(mc git rev-parse HEAD)" no
+	cp "$FX/keep.json" "$FX/pr.json"
+done
+
 # qa-gate.sh
+notes() { # notes <text>: the agent notes origin/main and the main checkout hold
+	git -C "$s/w" rm -qf --cached --ignore-unmatch AGENTS.md
+	rm -f "$s/w/AGENTS.md"
+	[ -z "$1" ] || { printf '%b\n' "$1" >"$s/w/AGENTS.md" && git -C "$s/w" add AGENTS.md; }
+}
 qg() { # qg <name> <notes> <settings file> <exit> <stdout part> <stderr part, or ->
 	local rc
-	rm -f "$s/w/AGENTS.md"
-	[ -z "$2" ] || echo "$2" >"$s/w/AGENTS.md"
+	notes "$2"
 	land "$3"
+	[ -z "${stale-}" ] || echo "$stale" >"$s/w/AGENTS.md"
 	(cd "$s/p" && bash "$qa/qa-gate.sh" 1 "$H" no) >"$s/out" 2>"$s/err"
 	rc=$?
 	if [ "$rc" = "$4" ] && grep -qF -- "$5" "$s/out" && if [ "$6" = - ]; then [ ! -s "$s/err" ]; else grep -qF -- "$6" "$s/err"; fi; then ok "qa-gate: $1"; else bad "qa-gate: $1 (exit $rc)"; fi
@@ -242,6 +293,16 @@ qg "the file's no beats the notes' yes" 'Parallel QA: yes' 'Parallel QA: no\n' 3
 qg "both yes is parallel" 'Parallel QA: yes' 'Parallel QA: yes\n' 0 "the agent notes say" -
 qg "a typo waits, and never exits 1" 'Parallel QA: yes' 'Paralel QA: no\n' 3 qa_start=wait "unknown key: Paralel QA"
 qg "an unrelated typo leaves the notes' yes" 'Parallel QA: yes' 'Colour: red\n' 0 qa_start=parallel "unknown key: Colour"
+
+stale='Parallel QA: yes'
+qg "a stale checkout's yes never beats the base's no" 'Parallel QA: no' 'Round cap: 2\n' 3 qa_start=wait -
+qg "nor the file's yes against the base's no" 'Parallel QA: no' 'Parallel QA: yes\n' 3 qa_start=wait "differ on Parallel QA"
+qg "nor a base whose notes dropped the line" 'Notes' 'Round cap: 2\n' 3 qa_start=wait -
+stale='Parallel QA: no'
+qg "the base's newer yes beats a stale no" 'Parallel QA: yes' 'Round cap: 2\n' 0 "the agent notes say" -
+stale=''
+notes ''
+land ''
 
 # post-release.sh
 pr() { # pr <name> <notes> <settings file> <URL asked for, or none> <stderr part>
@@ -285,7 +346,27 @@ for file in "$nones" 'Round cap: 2\n'; do
 	sg "a stale worktree's none never clears the base's newer lists" "$nones" "$file" 1 "sandbox: refused"
 	sg "nor do a stale worktree's missing notes" '' "$file" 1 "sandbox: refused"
 	sg "the base's lists pass a clean value" '' "$file" 0 "sandbox: ok APP_DATA" postgres://localhost/test
+	for link in CLAUDE.md docs/../CLAUDE.md; do
+		mkdir -p "$s/w/docs"
+		touch "$s/w/docs/x"
+		printf '%b' "$lists" >"$s/w/CLAUDE.md"
+		ln -sf "$link" "$s/w/AGENTS.md"
+		git -C "$s/w" add AGENTS.md CLAUDE.md docs
+		sg "AGENTS.md linked to $link keeps the lists" "$nones" "$file" 1 "sandbox: refused"
+		sg "and passes a clean value" "$nones" "$file" 0 "sandbox: ok APP_DATA" postgres://localhost/test
+	done
+	mv "$s/w/CLAUDE.md" "$s/w/docs/notes.md"
+	ln -sf docs/notes.md "$s/w/AGENTS.md"
+	git -C "$s/w" add -A
+	sg "a link to a file no agent reads by name keeps them too" "$nones" "$file" 1 "sandbox: refused"
+	ln -sf /nowhere/notes.md "$s/w/AGENTS.md"
+	git -C "$s/w" add -A
+	sg "a link out of the repo refuses with 9" "$nones" "$file" 9 "sandbox: refused"
+	rm "$s/w/AGENTS.md"
 done
+printf '%b' "$lists" >"$s/w/AGENTS.md"
+git -C "$s/w" add AGENTS.md
+land "$nones"
 echo 'Sandbox env: OLD' >"$s/w/AGENTS.md"
 (cd "$s/p" && : >AGENTS.md && APP_DATA=postgres://localhost/test bash "$wp/sandbox-guard.sh" -- echo RAN) >"$s/out" 2>"$s/err"
 if [ $? = 0 ] && grep -qx RAN "$s/out"; then ok "sandbox-guard: a main checkout behind origin adds no old entry"; else bad "sandbox-guard: a main checkout behind origin adds no old entry"; fi

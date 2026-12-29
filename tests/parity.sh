@@ -100,7 +100,9 @@ same() { # same <name> <exit both must give> <script> <args>...
 }
 notes() { # notes <main checkout's AGENTS.md> [<this worktree's>]
 	rm -f "$s/w/AGENTS.md" "$s/p/AGENTS.md"
-	[ -z "$1" ] || printf '%b' "$1" >"$s/w/AGENTS.md"
+	# With a file, a base branch origin/main doesn't confirm is an error, so
+	# the run with no ref leaves that line out.
+	[ -z "$1" ] || printf '%b' "$1" | if [ -n "$ref" ]; then cat; else grep -v 'Base branch: `dev`'; fi >"$s/w/AGENTS.md"
 	[ -z "${2-}" ] || printf '%b' "$2" >"$s/p/AGENTS.md"
 }
 wp=maestro-working-principles/scripts qa=maestro-qa-lead/scripts prep=maestro-code-review/scripts/review-prep.sh
@@ -172,7 +174,8 @@ same "review-prep, bad round cap" 1 $prep 1 main
 same "sandbox-guard, none" 0 $wp/sandbox-guard.sh -- echo RAN
 notes '' 'Base branch: dev\nRound cap: 9\nParallel QA: yes\n'
 same "base-branch, this worktree's notes" 0 $wp/base-branch.sh
-same "qa-gate, this worktree's notes" 0 $qa/qa-gate.sh 1 "$H" no
+# With a file, only the base branch's notes start QA early.
+[ -z "$ref" ] || same "qa-gate, this worktree's notes" 0 $qa/qa-gate.sh 1 "$H" no
 same "review-prep, this worktree's notes" 0 $prep 1 main
 
 [ "$fail" = 0 ] && echo "ok: parity, $n cases${ref:+ against $(git -C "$repo" rev-parse "$ref")}"

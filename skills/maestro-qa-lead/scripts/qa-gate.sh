@@ -21,9 +21,10 @@
 # The notes line ("- " or "* " bullet and backticks allowed) is read like
 # the Base branch: line: the main checkout's AGENTS.md, then its
 # CLAUDE.md, then the same files at this checkout's root; the first that
-# has one decides. When the settings file differs from the notes, or an
-# error in it may hide its line, QA waits, and a stderr line says why.
-# Bash 3.2 safe.
+# has one decides. With a settings file, the base branch's notes decide in
+# their place, so a stale checkout's don't. When file and notes differ, or
+# an error in the file may hide its line, QA waits, and a stderr line says
+# why. Bash 3.2 safe.
 set -u
 die() { echo "qa-gate: $2" >&2; exit "$1"; }
 usage='usage: qa-gate.sh <pr> <head-sha> <final_round: yes|no>'
@@ -34,7 +35,7 @@ case $final in yes | no) ;; *) die 2 "final_round must be yes or no; $usage" ;; 
 here=$(dirname -- "${BASH_SOURCE[0]}")
 bash "$here/../../maestro-working-principles/scripts/on-github.sh" qa-gate || exit
 
-parallel=no noted='' from='the agent notes say'
+parallel=no from='the agent notes say'
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
 mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.md"; do
@@ -42,16 +43,22 @@ for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.m
 	v=$(sed -n 's/^[[:space:]]*[-*]\{0,1\}[[:space:]]*`\{0,1\}Parallel QA:[`[:space:]]*//p' "$f" |
 		tr -d '`\r' | awk 'NF { print tolower($1); exit }')
 	[ -n "$v" ] || continue
-	parallel=$v noted=1
+	parallel=$v
 	break
 done
-if ! v=$(bash "$here/../../maestro-working-principles/scripts/setting.sh" get 'Parallel QA'); then
+if ! found=$(bash "$here/../../maestro-working-principles/scripts/setting.sh" lines 'Parallel QA'); then
 	parallel=no
-elif [ -n "$v" ] && [ -z "$noted" ]; then
-	parallel=$v from='.maestro/project.conf says'
-elif [ -n "$v" ] && [ "$v" != "$parallel" ]; then
+elif [ -n "$found" ]; then
+	values() { sed -n 's/^Parallel QA: //p' | awk '{ print tolower($1) }' | sort -u; }
+	file=$(printf '%s\n' "${found%%"# agent notes"*}" | values)
+	noted=$(printf '%s\n' "${found#*"# agent notes"}" | values)
 	parallel=no
-	echo "qa-gate: no parallel QA: .maestro/project.conf and the agent notes differ on Parallel QA" >&2
+	case $file:$noted in
+	yes:yes | :yes) parallel=yes ;;
+	yes:) parallel=yes from='.maestro/project.conf says' ;;
+	no:no | no: | :*) ;;
+	*) echo "qa-gate: no parallel QA: .maestro/project.conf and the base branch's agent notes differ on Parallel QA" >&2 ;;
+	esac
 fi
 
 out=$(WAIT_REVIEW_INTERVAL=0 bash "$here/wait-review.sh" "$pr" "$head" --timeout-min 0 2>&1)
