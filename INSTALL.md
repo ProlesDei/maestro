@@ -128,6 +128,24 @@ The skills read your repo's `AGENTS.md` or `CLAUDE.md` for what's specific to yo
 - **Who proves the work**, if engineers prove their own instead of QA.
 - **Models and effort**, if not the defaults: the model each `tier` runs on, and any effort other than high.
 
+## Check a new project
+
+Run this optional check from the project checkout. It prints Markdown ticket drafts. It never files tickets, changes the checkout or runs project commands.
+
+```bash
+tools=.maestro/skills/maestro-working-principles
+bash "$tools/scripts/onboard-check.sh" --template
+bash "$tools/scripts/onboard-check.sh"
+```
+
+Review the [starter settings](skills/maestro-working-principles/references/project.conf) that `--template` prints. It adds the base branch and any check and test commands it finds in package scripts or a Makefile. The starter requires tests, bans paid APIs and bars agents from pushing, opening PRs or merging into `main`. Pick an integration branch if your default is `main`. Have the team save its choices in `.maestro/project.conf`. The default branch must name the base in its settings or agent notes. Put the rules on the base. Without a settings file, existing installs keep their defaults.
+
+The [release example](skills/maestro-working-principles/references/release.conf) moves app checks to staging and leaves fleet merges to a batch verifier. Replace the fleet marker and staging URL, check the data settings and review each accepted gap before use.
+
+The check reads local settings and notes so you can check edits before committing. Use lines headed `Board:`, `Start the app:`, `Sensitive paths:` and `Critical flows:` alongside the two data settings above. It looks for PR workflows or other CI config, a test command and file, and staging access details. It reads branch protection with GitHub GET requests and compares the notes at both remote tips. Fetch both branches first. Missing commits and denied reads count as `unknown`.
+
+Each item prints `ok`, `missing`, `unknown` or `accepted`. To omit a draft for a known gap, repeat its exact name in the settings, for example `Accepted gap: hosted CI`. This affects only the report. Exit 0 means no open gaps, 1 means drafts to review and 2 means bad usage.
+
 ## Give sessions full permissions
 
 Maestro's sessions never stop to ask. In T3, set each session to Full access. Outside T3, each person sets it once:

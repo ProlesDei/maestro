@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+set -eu
+wp=$(cd "$(dirname "$0")/../skills/maestro-working-principles" && pwd -P)
+s=$(mktemp -d)
+trap 'rm -rf "$s"' EXIT
+export HOME=$s GIT_CONFIG_NOSYSTEM=1
+mkdir "$s/bin"
+export PATH="$s/bin:$PATH"
+cat >"$s/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$HOME/calls"
+[ "$#" = 4 ] || { touch "$HOME/unexpected"; exit 1; }
+case "$*" in
+'api --method GET repos/{owner}/{repo}') echo '{"default_branch":"trunk"}' ;;
+'api --method GET repos/{owner}/{repo}/branches/'*)
+	case $(cat "$HOME/mode") in
+	denied) echo 'HTTP 403' >&2; exit 1 ;;
+	missing) echo '{"protected":false}' ;;
+	*) echo '{"protected":true}' ;;
+	esac ;;
+*) touch "$HOME/unexpected"; exit 1 ;;
+esac
+GH
+chmod +x "$s/bin/gh"
+echo missing >"$s/mode"
+git init -q -b trunk "$s/source"
+cd "$s/source"
+git -c user.name=t -c user.email=t@t commit -q --allow-empty -m start
+git branch team/base
+git clone -q . "$s/project"
+cd "$s/project"
+conf=.maestro/project.conf
+mkdir .maestro
+fail() { echo "FAIL $*"; cat "$s/out" "$s/err"; exit 1; }
+run() {
+	local want=$1 rc=0
+	shift
+	bash "$wp/scripts/onboard-check.sh" "$@" >"$s/out" 2>"$s/err" || rc=$?
+	[ "$rc" = "$want" ] || fail "exit $rc, want $want"
+	[ ! -e "$s/unexpected" ] || fail "unexpected gh call"
+}
+has() { grep -qF -- "$1" "$s/out" || fail "missing $1"; }
+lacks() { if grep -qF -- "$1" "$s/out"; then fail "unexpected $1"; fi; }
+check_file() { bash "$wp/scripts/setting.sh" check --file "$conf" >/dev/null || fail "invalid settings"; }
+run 2 --other
+run 1
+for gap in 'project settings' 'hosted CI' tests staging 'protected trunk' 'agent notes'; do
+	has "missing: $gap"
+done
+for line in '### Ticket: ' 'Goal: ' '1. ' '2. ' 'Not handled: ' 'Areas: ' 'Fields: '; do
+	[ "$(grep -c "^$line" "$s/out")" = 6 ] || fail "drafts: $line"
+done
+[ ! -e "$conf" ] || fail 'wrote settings'
+git remote set-url origin "$s/unavailable"
+run 0 --template
+has 'Base branch: trunk'
+git remote set-url origin "$s/source"
+run 0 --template
+has 'Base branch: trunk'
+lacks 'Unit tests:'
+cp "$s/out" "$conf"
+check_file
+mkdir "$s/source/.maestro"
+cp "$conf" "$s/source/$conf"
+commit_source() {
+	git -C "$s/source" add -A
+	git -C "$s/source" -c user.name=t -c user.email=t@t commit -qm update
+	git fetch -q origin
+}
+commit_source
+rules() { bash "$wp/scripts/setting.sh" rules >"$s/out" 2>"$s/err" || fail 'read trusted settings'; }
+rules
+for part in 'Tests per change: required' '[unit]' '[wire]' '[screen]' 'fails' 'front-end guards' 'double press' 'stale replies' 'paid API' 'main'; do
+	has "$part"
+done
+[ "$(git ls-tree -r --name-only origin/trunk)" = "$conf" ] || fail 'neutral fixture'
+echo 'ok: settings alone carry required tests, proof and the paid API ban'
+
+cp "$wp/references/release.conf" "$conf"
+check_file
+grep -qx 'Check: pnpm check:fast' "$conf"
+if grep -q '^Check: pnpm check ' "$conf"; then fail 'conditional check in command list'; fi
+grep -q '^Banned: .*main' "$conf"
+grep -q '^Staging sign-in: .*email.*password.*never Google' "$conf"
+grep -q '^App in PR: no' "$conf"
+grep -q '^E2E runs on: release' "$conf"
+echo denied >"$s/mode"
+run 1
+has 'accepted: hosted CI'
+has 'unknown: protected development'
+has 'unknown: protected trunk'
+has 'missing: staging'
+has 'accepted: same notes on default and base'
+echo 'ok: example parses and a denied protection read stays unknown'
+sed 's/^Base branch: development$/Base branch: trunk/' "$conf" >"$s/source/$conf"
+commit_source
+rules
+for part in 'App in PR: no' 'Tests per change: required' 'E2E runs on: release' 'Merged by: outside if' '[wire]' 'pnpm ui:shots' 'never Google' 'paid API' 'new runtime dependencies'; do
+	has "$part"
+done
+
+cat > AGENTS.md <<'NOTES'
+Base branch: team/base
+Board: local
+Start the app: make start
+Sandbox env: none
+Production data: none
+Sensitive paths: auth
+Critical flows: sign in
+NOTES
+rm "$conf"
+echo '{"scripts":{"test":"touch unexpected","check":"check"}}' >package.json
+touch pnpm-lock.yaml
+run 0 --template
+has 'Base branch: team/base'
+has 'Unit tests: pnpm test'
+has 'Check: pnpm run check'
+cp "$s/out" "$conf"
+cat >>"$conf" <<'RULES'
+Staging URL: ask the owner
+Staging sign-in: password
+RULES
+run 1
+has 'missing: tests'
+has 'missing: staging'
+has 'unknown: protected team/base'
+grep -q 'branches/team%2Fbase$' "$s/calls"
+touch feature.test.ts
+mkdir -p .github/workflows
+printf 'on: push\n# pull_request:\n' >.github/workflows/check.yml
+run 1
+has 'missing: hosted CI'
+has 'ok: tests'
+printf 'on: [push, pull_request]\n' >.github/workflows/check.yml
+run 1
+has 'ok: hosted CI'
+sed "s|ask the owner|https://$(git rev-parse --short HEAD)|" "$conf" >"$s/changed"
+mv "$s/changed" "$conf"
+printf 'on:\n  pull_request:\n' >.github/workflows/check.yml
+echo ok >"$s/mode"
+cp AGENTS.md "$s/source/"
+git -C "$s/source" add AGENTS.md
+git -C "$s/source" -c user.name=t -c user.email=t@t commit -qm notes
+run 1
+has 'unknown: same notes on default and base'
+git fetch -q origin
+run 1
+has 'missing: same notes on default and base'
+echo 'Accepted gap: same notes on default and base' >>"$conf"
+run 0
+has 'accepted: same notes on default and base'
+lacks '### Ticket:'
+git -C "$s/source" branch -f team/base HEAD
+git fetch -q origin
+run 0
+for item in 'project settings' 'hosted CI' tests staging 'protected team/base' 'protected trunk' 'agent notes' 'same notes on default and base'; do
+	has "ok: $item"
+done
+echo 'ok: detected commands, test files, CI, staging, notes and both branches'
+echo 'Accepted gap: protected trunk' >>"$conf"
+echo denied >"$s/mode"
+run 1
+has 'accepted: protected trunk'
+has 'unknown: protected team/base'
+echo 'Typo: do not echo this' >>"$conf"
+run 1
+has 'missing: project settings'
+lacks 'accepted:'
+lacks 'do not echo this'
+rm "$conf"
+run 1
+has 'ok: tests'
+rm feature.test.ts
+run 1
+has 'missing: tests'
+[ ! -e unexpected ] || fail 'executed a command'
+cat >"$conf" <<'RULES'
+Settings format: 2
+Accepted gap: hosted CI
+Accepted gap: tests
+Accepted gap: staging
+Accepted gap: agent notes
+Accepted gap: protected team/base
+Accepted gap: protected trunk
+RULES
+rm AGENTS.md .github/workflows/check.yml
+echo 'Base branch: team/base' >>"$conf"
+run 0
+for item in 'hosted CI' tests staging 'agent notes' 'protected team/base' 'protected trunk'; do
+	has "accepted: $item"
+done
+lacks '### Ticket:'
+echo 'ok: onboarding drafts gaps without running project commands or making network writes'
