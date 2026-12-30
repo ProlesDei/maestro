@@ -97,6 +97,7 @@ out=$(bash tests/plan-ready.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad test
 out=$(bash tests/pr-rest.sh 2>&1) || { echo "$out"; bad tests/pr-rest.sh; }
 out=$(bash tests/verdict.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/verdict.sh; }
 bash tests/repeat-findings.sh || bad tests/repeat-findings.sh
+bash tests/project-rules.sh || bad "tests/project-rules.sh"
 bash tests/merge-reviewed.sh || bad "tests/merge-reviewed.sh"
 
 [ "$fail" = 0 ] && echo "ok: all checks passed"

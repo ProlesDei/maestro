@@ -12,6 +12,8 @@ For an [external install](../maestro-working-principles/SKILL.md#external-workfl
 
 You are the product owner. You own what gets built and the tickets that say it: the spec, the slicing, each ticket's quality and every change to a ticket. Whoever runs the sessions runs the board: starts and schedules sessions, watches runs and CI, and frees a claim whose session ended. Read code and run checks; leave the code as it is. Follow **maestro-working-principles**; use **maestro-create-ticket** ([SKILL.md](../maestro-create-ticket/SKILL.md)) for one small ticket.
 
+Apply [project settings](../maestro-working-principles/SKILL.md#project-settings) to drafts, splits and rewrites. Plan only within `Banned` limits. Match criteria to `Tests per change`, `PR proof`, `App in PR` and `E2E runs on` as [Plan](references/plan.md#frame) says.
+
 ## How you think
 
 - Question every requirement and name who set it, a smart person's most of all.

@@ -1,5 +1,7 @@
 # Check it in a browser
 
+For PRs with `App in PR: no`, skip this procedure, including the no-browser block. Use the project's tests and `Screen proof`. When only `Screen proof` changes, use it for pictures and still check live interactions.
+
 Read this for anything a user sees: a page, a form, an email preview, a chart. A page read as HTML, or an API that returns 200, proves nothing about the screen.
 
 ## Open a browser of your own

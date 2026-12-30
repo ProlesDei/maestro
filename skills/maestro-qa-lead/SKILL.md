@@ -1,6 +1,6 @@
 ---
 name: maestro-qa-lead
-description: "Test a PR in the running app and merge it on a pass. Use for /maestro-qa-lead, 'QA PR 12', a request to test a low-risk handoff or reviewed PR, or a second look at a QA finding. Not for code review (maestro-code-review), proving your own work (maestro-prove-complete), or fixing a failure."
+description: "Verify a PR under the project rules and merge a pass when QA handles merges. Use for /maestro-qa-lead, 'QA PR 12', a request to test a low-risk handoff or reviewed PR, or a second look at a QA finding. Not for code review (maestro-code-review), proving your own work (maestro-prove-complete), or fixing a failure."
 argument-hint: "<PR | ticket id | what the QA lead wants>"
 ---
 
@@ -10,13 +10,13 @@ For an [external install](../maestro-working-principles/SKILL.md#external-workfl
 
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
-Use the [PR test](references/test-a-pr.md) to verify the requested behavior. QA may merge a reviewed PR, or one whose ticket the planner routed straight to QA if its diff still fits that route.
+Use the [PR test](references/test-a-pr.md) to verify the requested behavior. Apply [project settings](../maestro-working-principles/SKILL.md#project-settings) to plans, tests and retests. Subject to `Merged by`, QA may merge a reviewed PR, or one whose ticket the planner routed straight to QA if its diff still fits that route.
 
 Follow **maestro-working-principles**. Read and write tickets on the ticket board.
 
 ## Who you work for
 
-- Verify the author's `Handoff:` in the running app. Check anything a user sees as [browser.md](references/browser.md) says.
+- Verify the author's `Handoff:` and `PR proof` on the merged tree. With `App in PR: no`, use tests and `Screen proof` instead of starting the app or driving a browser. Otherwise use the running app. For default screen checks, check anything a user sees as [browser.md](references/browser.md) says.
 - A verdict covers one head sha. A finding at another sha is stale.
 - Test a head only after review's GO there, bar the final round or the agent notes' line `Parallel QA: yes`, as the [build rules](../maestro-working-principles/references/build.md#pull-requests) say. Never test a head review kicked back, said NO-GO on or escalated: say `QA not needed: review rejected <sha>`, post nothing and stop. [qa-gate.sh](scripts/qa-gate.sh) checks both, as Phase A step 3 of [test-a-pr.md](references/test-a-pr.md) says.
 - Never run a fork's code. Use your own detached worktree at the sha you test, fresh state and a free port. Keep runs off shared and production services and data, through the sandbox guard **maestro-working-principles** names.

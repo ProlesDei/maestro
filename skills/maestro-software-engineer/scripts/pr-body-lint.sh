@@ -31,7 +31,8 @@ set -uo pipefail
 die() { echo "pr-body-lint: $2" >&2; exit "$1"; }
 usage() { die 2 "usage: pr-body-lint.sh <pr|--file body.md> [--diff-from <main>]"; }
 
-pr='' file='' base=''
+pr='' file='' base='' trusted=''
+principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 while [ $# -gt 0 ]; do
 	case $1 in
 	--file) [ $# -ge 2 ] && [ -n "$2" ] || usage; file=$2; shift 2 ;;
@@ -64,11 +65,11 @@ else
 	body=$(cat "$file") || die 6 "can't read $file"
 	head=$(git rev-parse --verify -q HEAD) || die 6 "git couldn't read HEAD"
 	if [ -z "$base" ]; then
-		base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+		trusted=$(bash "$principles/resolve-base.sh") || {
 			[ $? != 2 ] || die 6 "the agent notes' Base branch: line names no valid branch"
 			die 6 "no trusted base branch; pass --diff-from <main>"
 		}
-		base=origin/${base%% *}
+		base=origin/${trusted%% *}
 	fi
 fi
 if [ -n "$base" ]; then
@@ -103,8 +104,18 @@ noui=$(printf '%s\n' "$body" | grep -cx 'No visible UI change')
 shotlines=$(printf '%s\n' "$body" | grep '^Screenshots: at ')
 images=$(printf '%s\n' "$body" | grep -oiE '!\[[^]]*\]\([^)]+\)|<img[[:space:]][^>]*src=' | grep -c .)
 
+screen=''
+case $trusted in
+'') screen=$(bash "$principles/setting.sh" get 'Screen proof') || exit 9 ;;
+*' settings') screen=$(bash "$principles/setting.sh" get --base "${trusted%% *}" 'Screen proof') || exit 9 ;;
+esac
+
 shots() {
-	if [ "$images" -lt 4 ]; then
+	if [ -n "$screen" ]; then
+		if [ "$images" -eq 0 ] && ! printf '%s\n' "$body" | grep -qE '\[[^]]+\]\([^)]+\)'; then
+			fail "embed or link the project's Screen proof at this head"
+		fi
+	elif [ "$images" -lt 4 ]; then
 		fail "$images screenshots embedded; each changed screen needs 4 images: before and after, phone and desktop"
 	fi
 	if [ -z "$shotlines" ]; then
@@ -135,6 +146,8 @@ elif [ "$noui" -gt 0 ]; then
 	[ -z "$ui$maybe" ] || warn="says No visible UI change, but these files may change a screen:$ui$maybe; if one looks or acts different, embed screenshots and 'Screenshots: at $head' instead"
 elif printf '%s\n' "$body" | grep -q 'No visible UI change'; then
 	fail "'No visible UI change' must be the whole line: no backticks, bullet, other words or spaces"
+elif [ -n "$screen" ]; then
+	fail "include Screen proof and 'Screenshots: at $head', or 'No visible UI change'"
 elif [ -n "$ui" ]; then
 	fail "UI files changed:$ui; embed 4 or more screenshots and the line 'Screenshots: at $head', or, if no screen looks or acts different, the line 'No visible UI change'"
 else

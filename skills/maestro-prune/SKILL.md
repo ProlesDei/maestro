@@ -1,6 +1,6 @@
 ---
 name: maestro-prune
-description: "Clean up a repo's workspace: stale worktrees, merged branches, dependency and build folders, temp files and folders, and Maestro leftovers, each with proof that nothing is lost, asking before anything that costs work to get back. Removes unused code only when there is nothing else to clean, or with --code. --safe-only runs one script that reads no board; a person or the outer layer schedules it. Use for /maestro-prune, 'clean up worktrees', 'free up disk space', 'delete merged branches', 'remove node_modules', or 'prune this repo'. Not for reshaping code that is still used (maestro-refactor-code) or cleaning up after your own change (maestro-working-principles)."
+description: "Clean up a repo's workspace: stale worktrees, merged branches, dependency and build folders, temp files and folders, and Maestro leftovers, each with proof that nothing is lost, keeping costly items unless the brief names them. Removes unused code only when there is nothing else to clean, or with --code. --safe-only runs one script that reads no board; a person or the outer layer schedules it. Use for /maestro-prune, 'clean up worktrees', 'free up disk space', 'delete merged branches', 'remove node_modules', or 'prune this repo'. Not for reshaping code that is still used (maestro-refactor-code) or cleaning up after your own change (maestro-working-principles)."
 argument-hint: "[--dry-run] [--safe-only] [--code [path]]"
 ---
 
@@ -27,17 +27,17 @@ The names in `rebuildable` at the top of [scripts/prune-safe.sh](scripts/prune-s
 ## Interactive run
 
 1. Note free disk space. Run the script.
-2. Find the Ask first candidates below. Save each shared list once (ticket statuses and claims, the worktree list, process working folders) and test items against it, not one call per item.
+2. Find the Named only candidates below. Save each shared list once (ticket statuses and claims, the worktree list, process working folders) and test items against it, not one call per item.
 3. Show them by class with proof, size and last change. For a class over 20 items, show its count, total size and first 10. For a worktree, show its server ledger and any status that kept it. Say how many of your `mktemp -d` folders exist and how old the oldest is. With `--dry-run`, stop here.
-4. Ask, then remove what the user approves, one explicit path at a time: worktrees without force, never a glob or a git clean. Check each item again just before. If another session removed it first, say so. If a lock file blocks one, keep both.
-5. If nothing sorted Ask first and the script removed nothing, or with `--code`, prune code as [references/code.md](references/code.md) says.
+4. Remove only paths the caller explicitly named for removal, one at a time: worktrees without force, never a glob or a git clean. Check each item again just before. If another session removed it first, say so. If a lock file blocks one, keep both.
+5. If nothing sorted Named only and the script removed nothing, or with `--code`, prune code as [references/code.md](references/code.md) says.
 
 | Sort | What goes there |
 |---|---|
-| Ask first | worktrees and branches the script kept as `unmerged` whose tip a remote branch holds, or whose change `origin/<main>` already has as a squash merge; detached `qa-<id>-*` and `review-<id>-*` worktrees whose PR is not under review; worktrees on any other branch prefix whose PR `gh` shows merged; remote `maestro-shots/<branch>` branches of UI screenshots whose `<branch>` PR `gh` shows merged or closed, or that no PR has; evidence folders of tickets `done` or `cancelled` and of QA jobs with no ticket (`answer`, `repro`, `second-look`); rebuildable folders in the main checkout and kept worktrees; untracked `*.orig`, `*.rej`, `*.tmp`, `*.swp`, `*~` and `.DS_Store` files and empty folders outside worktrees; your own temp folders untouched for 7 days; `prunable` worktree entries, all at once and only if each passes these checks |
+| Named only | worktrees and branches the script kept as `unmerged` whose tip a remote branch holds, or whose change `origin/<main>` already has as a squash merge; detached `qa-<id>-*` and `review-<id>-*` worktrees whose PR is not under review; worktrees on any other branch prefix whose PR `gh` shows merged; remote `maestro-shots/<branch>` branches of UI screenshots whose `<branch>` PR `gh` shows merged or closed, or that no PR has; evidence folders of tickets `done` or `cancelled` and of QA jobs with no ticket (`answer`, `repro`, `second-look`); rebuildable folders in the main checkout and kept worktrees; untracked `*.orig`, `*.rej`, `*.tmp`, `*.swp`, `*~` and `.DS_Store` files and empty folders outside worktrees; your own temp folders untouched for 7 days; `prunable` worktree entries, all at once and only if each passes these checks |
 | Keep | anything a claimed ticket, a lock, a server ledger or a live process holds; anything changed in the last day, dirty, unpushed, or that a check could not prove; harness folders (`.claude/`, `.agents/`), `AGENTS.md`, `CLAUDE.md`, `.env*` and other secrets files, and every `*.lock` file |
 
-A branch that plain delete refuses after a squash merge is the sole exception to the force-delete rule in **maestro-working-principles**: force it only after a yes, and report its sha so it can come back.
+A branch that plain delete refuses after a squash merge is the sole exception to the force-delete rule in **maestro-working-principles**: force it only when the caller explicitly requested force deletion of that branch, and report its sha so it can come back.
 
 **Reply:** with `--safe-only`, the script's output. Otherwise:
 

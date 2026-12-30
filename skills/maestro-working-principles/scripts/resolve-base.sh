@@ -91,7 +91,7 @@ base_text() {
 noted() {
 	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" '{
 		sub(/^[ \t]*[-*]?[ \t]*/, "")
-		if (key == "Parallel QA") sub(/^\140/, "")
+		if (key == "Parallel QA" || key == "Merged by") sub(/^\140/, "")
 		if (index($0, key ":") != 1) next
 		v = substr($0, length(key) + 2)
 		gsub(/[\140\r]/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)

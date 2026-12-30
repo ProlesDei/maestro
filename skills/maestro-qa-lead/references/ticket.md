@@ -56,6 +56,8 @@ For direct QA, fail a broken requested outcome, a required check that fails in `
 | 5 | `wait` | Wait 15 minutes. If GitHub shows over 2 hours pending, escalate as for a second refusal with `outside step: required checks <names> never finished`. |
 | 5 | `retry` | Repeat step 1 once. On a second refusal, escalate with `merge: <the reason>`. Lead with `auto-merge off: false` if present. Add `outside step: <repo setting that stopped it>: repo owner: owner's call`. |
 | 6 | | Repeat step 1 once to reread the PR. On a second 6, escalate with `merge: <the reason>`. |
+| 8 | | `Merged by` assigns the merge outside QA. Keep the pass in `in_review`, report the handoff and skip to step 5. Never try another merge. |
+| 9 | | Settings error. Merge nothing. Report the error and escalate for a settings fix. |
 | 7 | | Make the same checks and merge by hand per **Off GitHub** in **maestro-working-principles**. |
 
 | Red checks | Do |
@@ -67,7 +69,7 @@ For direct QA, fail a broken requested outcome, a required check that fails in `
 
 ### Merge states
 
-Phase A checks the ticket's review basis. The script checks Git and the PR. With no ticket, only a person or the chief of staff runs [merge-gate.sh](../scripts/merge-gate.sh). Follow its result. Exit 1 names the missing verdict (`review` or `qa`) or says `stop`. A spec still needs the owner's yes.
+Phase A checks the ticket's review basis. The script checks Git and the PR. With no ticket, only a person or the chief of staff runs [merge-gate.sh](../scripts/merge-gate.sh). Follow its result. Exit 1 names the missing verdict (`review` or `qa`) or says `stop`.
 
 | State | Condition | Next state or exit |
 |---|---|---|

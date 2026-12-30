@@ -16,4 +16,4 @@ Given `rule <id>: <decision>`, carry out the decision as given, the planner's or
 
 ## Reply
 
-First `rule: <done|stopped>: <id> <new status | the reason>`, then each comment posted and each dependent moved; when the owner said yes to a review escalation at `H`, `Next: maestro-code-review <id> --approved <H>`; for an approved design, each screen ticket in the shape [plan.md](plan.md#reply) gives, and `Start now:`.
+First `rule: <done|stopped>: <id> <new status | the reason>`, then each comment posted and each dependent moved; when a ruling resumes a legacy review escalation at `H`, `Next: maestro-code-review <id> --approved <H>`; for an approved design, each screen ticket in the shape [plan.md](plan.md#reply) gives, and `Start now:`.

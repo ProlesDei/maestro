@@ -262,3 +262,29 @@ reset_fixture 'wrong argument count'
 verify 2 '' 'usage:' "$scripts/merge-reviewed.sh"
 reset_fixture 'bad argument'
 verify 2 '' 'bad argument' "$scripts/merge-reviewed.sh" 1 short base "$G"
+export HOME="$tmp"
+git checkout -q --detach "$G"
+mkdir -p .maestro
+policy() {
+    printf 'Settings format: 2\nMerged by: %s\n' "$2" >.maestro/project.conf
+    printf '%s\n' "${3-}" >AGENTS.md
+    git add .maestro/project.conf AGENTS.md
+    git commit -q --allow-empty -m policy
+    git push -q origin HEAD:refs/heads/policy
+    start "$1" "$(git rev-parse HEAD)"
+    open
+}
+policy 'outside stops before a merge even when the local ref is stale' outside
+check 8 '' 'Merged by: outside'
+policy 'settings cannot relax the notes' qa 'Merged by: outside'
+check 8 '' 'Merged by: outside'
+policy 'bad merge rule never looks like a changed PR' unknown
+check 9 '' 'bad value for Merged by'
+touch "$tmp/marker"
+policy 'outside on this machine' 'outside if ~/marker'
+check 8 '' 'Merged by: outside'
+rm "$tmp/marker"
+policy 'QA can merge without the marker' 'outside if ~/marker'
+merge
+merged "$moved_merge"
+check 4 "$moved_merge" "onto an untested base $disjoint"
