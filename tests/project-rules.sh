@@ -24,6 +24,7 @@ for role in software-engineer code-review qa-lead; do
 done
 mentions qa-lead 'Merged by' 'RC checks' 'Release branch' 'Staging URL' 'Staging sign-in'
 mentions code-review 'setting.sh check --file -'
+mentions code-review 'Answer: no'
 mentions planner '[unit]' '[wire]' '[screen]'
 mentions tdd 'Tests per change'
 mentions prove-complete 'Screen proof' 'App in PR'
@@ -104,4 +105,54 @@ $revert"
 lint_body 1 "$report
 Screenshots: at $head
 $revert"
+
+git init -q -b trunk "$tmp/source"
+cd "$tmp/source"
+echo 'Base branch: integration' >AGENTS.md
+git add AGENTS.md
+git commit -qm trunk
+git branch integration
+git clone -q --single-branch -b integration "$tmp/source" "$tmp/proposal"
+git clone -q --single-branch "$tmp/source" "$tmp/narrow"
+cd "$tmp/proposal"
+mkdir .maestro
+printf 'Settings format: 2\nScreen proof: story report\nTests per change: asked\n' >"$conf"
+echo change >view.css
+git add .
+git commit -qm proposal
+head=$(git rev-parse HEAD)
+printf '%s\n' "$report" "Screenshots: at $head" "$revert" >"$tmp/body"
+reject_report() {
+	local rc=0
+	bash "$lint" --file "$tmp/body" "$@" >"$tmp/out" || rc=$?
+	[[ $rc == 1 ]] && grep -q '0 screenshots embedded' "$tmp/out" || fail "accepted proposed Screen proof on $mode head"
+}
+for mode in named detached; do
+	[[ $mode == named ]] || git checkout -q --detach
+	bash "$reader" rules >"$tmp/rules"
+	[[ ! -s $tmp/rules ]] || fail "read proposed settings on $mode head"
+	reject_report
+	reject_report --diff-from origin/integration
+done
+echo 'ok: proposed settings cannot change proof on a named or detached head'
+
+cd "$tmp/source"
+git switch -q integration
+mkdir .maestro
+for state in unfetched stale; do
+	printf 'Settings format: 2\nTests per change: required\nBanned: %s\n' "$state" >"$conf"
+	git add "$conf"
+	git commit -qm "$state"
+	git switch -q trunk
+	(cd "$tmp/narrow" && bash "$reader" rules) >"$tmp/rules"
+	git show "integration:$conf" | diff -u - "$tmp/rules" || fail "missed rules on $state integration branch"
+	[[ $(cd "$tmp/narrow" && bash "$reader" get Banned) == "$state" ]] || fail "missed ban on $state integration branch"
+	git switch -q integration
+done
+git switch -q trunk
+git config uploadpack.hideRefs refs/heads/integration
+rc=0
+(cd "$tmp/narrow" && bash "$reader" rules) >"$tmp/rules" 2>"$tmp/err" || rc=$?
+[[ $rc == 9 && ! -s $tmp/rules ]] || fail 'used stale settings after a failed fetch'
+echo 'ok: project rules refresh the integration branch or refuse'
 echo 'ok: project rules'

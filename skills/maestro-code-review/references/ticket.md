@@ -12,9 +12,9 @@ Refuse, with the reason and writing nothing, if the ticket on the ticket board s
 
 ## Phase A step 5
 
-On a ticket, if the latest review verdict (`Review:`, or review's `Kickback:` or `Rereview:`) is at `H` and newer than the latest `Handoff:`, it stands unless a ruling resumes review at `H` or the prompt or a later `Answer:` (step 1) drops findings. If it stands, clean up as Phase G step 5 says and reply with that verdict's first line; if a `Rereview: QA at <H>` came after it, first post it again on the PR and the ticket as Phase G step 2 says, since QA couldn't read it.
+Before reusing a verdict, check the latest ruling on a legacy `Escalation: review at <H>`. Treat the caller's ruling or a trusted `Answer:` as `--approved <H>` only if it explicitly says yes to that escalation. On `Answer: no` or a ruling that leaves a finding standing, skip the GO shortcut and carry the blocker to Phase F, even if the prompt includes the flag. Never resume GO on a missing, unclear or conflicting ruling.
 
-A prompt or trusted `Answer:` settling a legacy decision at `H` counts as `--approved <H>`. Use the same head and gates as Phase A step 5.
+On a ticket, if the latest review verdict (`Review:`, or review's `Kickback:` or `Rereview:`) is at `H` and newer than the latest `Handoff:`, it stands unless a ruling resumes review at `H` or the prompt or a later `Answer:` (step 1) drops findings. If it stands, clean up as Phase G step 5 says and reply with that verdict's first line; if a `Rereview: QA at <H>` came after it, first post it again on the PR and the ticket as Phase G step 2 says, since QA couldn't read it.
 
 If the latest `Handoff:` names a head other than the PR's, give NO-GO and ask for a fresh handoff at the PR head.
 

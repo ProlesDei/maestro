@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setting.sh: read or check the project settings, .maestro/project.conf.
 #
-#   setting.sh get [--base <branch> | --file <file|->] <key>
+#   setting.sh get [--base <branch> | --commit <sha> | --file <file|->] <key>
 #     Prints the key's values, one per line, or nothing when it isn't set.
 #   setting.sh check [--base <branch> | --file <file|->]
 #     Prints settings=ok or settings=none. To check a copy, a PR's too,
@@ -34,10 +34,9 @@
 # Repeat Check, Unit tests, Interaction tests and E2E tests for each command.
 # PR proof, Needs owner, Banned and Accepted gap take text and may repeat.
 #
-# With no --file or --commit it reads origin/<base>'s copy as last fetched, else the
-# main checkout's while that is on <base>. Any other copy may be a PR's
-# own: it never counts, and with no origin/<base> to read it is an error.
-# <base> is --base, else the one resolve-base.sh trusts: it holds the rules.
+# Without --file or --commit, rules and format 2 keys use the current
+# remote base commit. A failed fetch stops the read. Legacy keys can use
+# an untracked file in the main checkout at the exact fetched base tip.
 #
 # Each error is one stderr line that names the line and never its value.
 # Exit 0; 2: usage; 9: a settings error. get exits 9 only when the error
@@ -51,7 +50,7 @@ set -u
 # shellcheck source=skills/maestro-working-principles/scripts/resolve-base.sh
 source "$(dirname "$0")/resolve-base.sh"
 usage() {
-	echo 'usage: setting.sh get [--base <branch> | --file <file|->] <key> | check [--base <branch> | --file <file|->] | lines [--base <branch> | --commit <sha>] <key>... | rules' >&2
+	echo 'usage: setting.sh get [--base <branch> | --commit <sha> | --file <file|->] <key> | check [--base <branch> | --file <file|->] | lines [--base <branch> | --commit <sha>] <key>... | rules' >&2
 	exit 2
 }
 fail() { echo "setting: $1" >&2; exit 9; }
@@ -59,24 +58,32 @@ fail() { echo "setting: $1" >&2; exit 9; }
 legacy='Settings format;Base branch;Round cap;Parallel QA;Post-release check;Sandbox env;Production data'
 project='Project;Check;Tests per change;Unit tests;Interaction tests;E2E tests;E2E runs on;Uses storybook;Screen proof;App in PR;PR proof;Needs owner;Banned;Accepted gap;Release branch;Staging URL;Staging sign-in;Merged by'
 cmd=${1-} commit='' base='' file='' keys=';' checkout='' found=''
-case $cmd in get | check | lines | rules) shift ;; *) usage ;; esac
+mode=--settings
+case $cmd in
+get | lines) ;;
+check | rules) mode=--rules ;;
+*) usage ;;
+esac
+shift
 while [ $# -gt 0 ]; do
 	case $1 in
 	--base) [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$file" ] || usage; base=$2; shift 2 ;;
 	--file) [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$base" ] || usage; file=$2; shift 2 ;;
-	--commit) [[ $cmd == lines && ${2-} =~ ^[0-9a-f]{40}$ ]] || usage; commit=$2; shift 2 ;;
+	--commit) [[ ( $cmd == lines || $cmd == get ) && ${2-} =~ ^[0-9a-f]{40}$ ]] || usage; commit=$2; shift 2 ;;
 	-* | *';'* | '') usage ;;
 	*)
-		case ";$legacy;$project;" in
-		*";$1;"*) ;;
-		*) echo "setting: no such key: $1" >&2; exit 2 ;;
-		esac
+		if [[ ";$project;" == *";$1;"* ]]; then
+			mode=--rules
+		elif [[ ";$legacy;" != *";$1;"* ]]; then
+			echo "setting: no such key: $1" >&2; exit 2
+		fi
 		case $cmd$keys in 'get;' | lines*) keys="$keys$1;"; shift ;; *) usage ;; esac ;;
 	esac
 done
 case $cmd$keys in 'get;' | 'lines;') usage ;; esac
 [ "$cmd" != rules ] || [ -z "$base$file" ] || usage
 [ "$cmd" != lines ] || [ -z "$file" ] || usage
+[ -z "$commit" ] || [ -z "$base$file" ] || usage
 
 none() { [ "$cmd" != check ] || echo settings=none; exit 0; }
 read_file() { text=$(LC_ALL=C tr -d '\r' <"$1") || fail "can't read $src"; }
@@ -89,32 +96,37 @@ elif [ -n "$file" ]; then
 	read_file "$file"
 else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	sandbox=''
+	tip=''
 	if [ -n "$commit" ]; then
-		[ -z "$base" ] || usage
 		git cat-file -e "$commit^{commit}" 2>/dev/null || fail "can't read base commit"
-		base=$commit tip=$commit sandbox=1
-	elif [ "$cmd" = lines ] && [[ $keys == *';Sandbox env;'* ]] && [ -z "$base" ]; then
-		sandbox=1
-		found=$(resolve_base --sandbox) || exit 9
-		base=${found%% *} tip=${found#* }
+		base=$commit tip=$commit
 	elif [ -z "$base" ]; then
-		[ -n "$mainwt" ] || none
+		if [ "$cmd" = lines ] && [[ $keys == *';Sandbox env;'* ]]; then
+			mode=--sandbox
+		else
+			[ -n "$mainwt" ] || none
+		fi
 		case $cmd$keys in
 		'rules;' | 'get;Screen proof;')
 			git remote get-url "$base_remote" >/dev/null 2>&1 || in_use || none ;;
 		esac
 		offline=''
 		[ "$cmd$keys" != 'get;Screen proof;' ] || offline=--offline-if-absent
-		found=$(resolve_base --settings "$offline") || exit 9
+		found=$(resolve_base "$mode" "$offline") || exit 9
 		[ -n "$found" ] || none
 		base=${found%% *}
+		[ "$mode" = --settings ] || tip=${found#* }
+	elif [ "$mode" = --rules ] && [ "$cmd" != check ]; then
+		valid_branch "$base" || fail "invalid base branch"
+		fetch_tip "$base"
 	fi
-	[ -n "$sandbox" ] || tip=$(tip_of "$base")
+	[ -n "$tip" ] || tip=$(tip_of "$base")
 	src="origin/$base's $conf" rc=1
 	[ -z "$tip" ] || { at "$tip:" "$conf"; rc=$?; }
 	[ $rc != 2 ] || fail "can't read $src"
-	if [ $rc = 1 ] && [ -z "$sandbox" ] && on_base "$base" && [ -f "$mainwt/$conf" ]; then
+	if [ $rc = 1 ] && [ "$mode" = --settings ] && [ -z "$commit" ] && [ -f "$mainwt/$conf" ] &&
+		on_base "$base" && [ "$tip" = "$(git -C "$mainwt" rev-parse HEAD)" ] &&
+		! git -C "$mainwt" ls-files --error-unmatch -- "$conf" >/dev/null 2>&1; then
 		src="the main checkout's $conf"
 		read_file "$mainwt/$conf"
 		checkout=1

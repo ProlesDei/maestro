@@ -67,11 +67,11 @@ else
 	body=$(cat "$file") || die 6 "can't read $file"
 	head=$(git rev-parse --verify -q HEAD) || die 6 "git couldn't read HEAD"
 	if [ -z "$base" ]; then
-		trusted=$(bash "$principles/resolve-base.sh") || {
+		trusted=$(bash "$principles/resolve-base.sh" --rules) || {
 			[ $? != 2 ] || die 6 "the agent notes' Base branch: line names no valid branch"
 			die 6 "no trusted base branch; pass --diff-from <main>"
 		}
-		base=origin/${trusted%% *}
+		base=${trusted#* }
 	fi
 fi
 if [ -n "$base" ]; then
@@ -106,11 +106,11 @@ noui=$(printf '%s\n' "$body" | grep -cx 'No visible UI change')
 shotlines=$(printf '%s\n' "$body" | grep '^Screenshots: at ')
 images=$(printf '%s\n' "$body" | grep -oiE '!\[[^]]*\]\([^)]+\)|<img[[:space:]][^>]*src=' | grep -c .)
 
-screen=''
-case $trusted in
-'') screen=$(bash "$principles/setting.sh" get 'Screen proof') || exit 9 ;;
-*' settings') screen=$(bash "$principles/setting.sh" get --base "${trusted%% *}" 'Screen proof') || exit 9 ;;
-esac
+if [ -n "$trusted" ]; then
+	screen=$(bash "$principles/setting.sh" get --commit "$base" 'Screen proof') || exit 9
+else
+	screen=$(bash "$principles/setting.sh" get 'Screen proof') || exit 9
+fi
 
 shots() {
 	if [ -n "$screen" ]; then

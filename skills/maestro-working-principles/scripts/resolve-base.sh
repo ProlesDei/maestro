@@ -203,9 +203,9 @@ emit_base() {
 	[ -z "$given" ] || [ "$given" = "$branch" ] ||
 		base_fail "$given isn't the project's base branch; $branch is"
 	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
-	if [ -n "$sandbox" ]; then
+	if [ -n "$pin" ]; then
 		if [ "$branch" != "$default" ]; then
-			[ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
+			[ "$pin" = --rules ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
 				base_fail "no $base_remote/$branch to read; run git fetch $base_remote $branch:refs/remotes/$base_remote/$branch"
 			fetch_tip "$branch"
 			oid=$(tip_of "$branch")
@@ -258,10 +258,10 @@ settings_base() {
 }
 
 resolve_base() {
-	local only='' sandbox='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
+	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
 	case ${1-} in
 	--settings) only=1 ;;
-	--sandbox) sandbox=1 ;;
+	--sandbox | --rules) pin=$1 ;;
 	*) given=${1-} ;;
 	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
@@ -283,10 +283,10 @@ resolve_base() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
-	0: | 1:--settings) ;;
-	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings]' >&2; exit 2 ;;
+	0: | 1:--settings | 1:--rules) ;;
+	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules]' >&2; exit 2 ;;
 	1:*) valid_branch "$1" || { echo "base-branch: invalid base branch: $1" >&2; exit 2; } ;;
-	*) echo 'usage: resolve-base.sh [<branch> | --settings]' >&2; exit 2 ;;
+	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules]' >&2; exit 2 ;;
 	esac
 	resolve_base "$@"
 fi
