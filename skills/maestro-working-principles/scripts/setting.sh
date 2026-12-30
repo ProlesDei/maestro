@@ -8,8 +8,9 @@
 #     without using it:
 #       git show <sha>:.maestro/project.conf | setting.sh check --file -
 #   setting.sh lines [--base <branch>] <key>...
-#     For sandbox-guard.sh and qa-gate.sh. Nothing with no file, else
-#     "# .maestro/project.conf" and its lines for the keys, then
+#     For sandbox-guard.sh and qa-gate.sh. Nothing while no settings file
+#     is in use (resolve-base.sh), else "# .maestro/project.conf" and the
+#     base branch's lines for the keys, none when it has no file, then
 #     "# agent notes" and the base branch's: per key, those of its
 #     AGENTS.md, else of its CLAUDE.md, links followed.
 #
@@ -45,7 +46,7 @@ usage() {
 }
 fail() { echo "setting: $1" >&2; exit 9; }
 
-cmd=${1-} base='' file='' keys=';' checkout=''
+cmd=${1-} base='' file='' keys=';' checkout='' found=''
 case $cmd in get | check | lines) shift ;; *) usage ;; esac
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -81,15 +82,18 @@ else
 	src="origin/$base's $conf" rc=1
 	[ -z "$tip" ] || { at "$tip:" "$conf"; rc=$?; }
 	[ $rc != 2 ] || fail "can't read $src"
-	if [ $rc = 1 ]; then
-		[ -f "$mainwt/$conf" ] || none
-		if [ "$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)" != "$base" ]; then
-			[ -z "$tip" ] || none
-			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; run git fetch origin $base:refs/remotes/origin/$base"
-		fi
+	if [ $rc = 1 ] && on_base "$base" && [ -f "$mainwt/$conf" ]; then
 		src="the main checkout's $conf"
 		read_file "$mainwt/$conf"
 		checkout=1
+	elif [ $rc = 1 ]; then
+		if [ -z "$tip" ] && ! on_base "$base"; then
+			[ -n "$found" ] || [ -f "$mainwt/$conf" ] || none
+			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; run git fetch origin $base:refs/remotes/origin/$base"
+		fi
+		[ "$cmd" = lines ] && [ -n "$found" ] || none
+		text=''
+		[ -n "$tip" ] || checkout=1
 	fi
 fi
 
@@ -162,7 +166,7 @@ while IFS= read -r record; do
 	at=${record%%$'\t'*} v=${record#*$'\t'}
 	if [ "$kind" = bad ]; then
 		bad "$k" "$v"
-	elif [ "$k" = 'Base branch' ] && ! git check-ref-format "refs/heads/$v"; then
+	elif [ "$k" = 'Base branch' ] && ! valid_branch "$v"; then
 		bad ";$k;" "line $at: bad value for $k"
 	else
 		case $cmd$keys in

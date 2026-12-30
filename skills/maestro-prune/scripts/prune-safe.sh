@@ -40,11 +40,13 @@ common=$(git rev-parse --path-format=absolute --git-common-dir) || die 1 'no git
 fetch() { GIT_TERMINAL_PROMPT=0 git fetch --quiet --prune --no-prune-tags origin 2>&1; }
 err=$(fetch) || { sleep 2 && err=$(fetch); } || die 1 "git fetch origin failed: $(head -n 1 <<<"$err")"
 
-[[ -n $main ]] || main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
-	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
-	die 1 "no trusted base branch; pass --main"
-}
-main=${main%% *}
+if [[ -z $main ]]; then
+	main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+		[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
+		die 1 "no trusted base branch; pass --main"
+	}
+	main=${main%% *}
+fi
 git check-ref-format "refs/heads/$main" || die 2 "bad main branch: $main"
 tip=$(git rev-parse -q --verify "refs/remotes/origin/$main^{commit}") ||
 	die 1 "no origin/$main after the fetch; pass --main"

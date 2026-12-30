@@ -76,20 +76,26 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # The base branch, which resolve-base.sh alone picks.
 [ -z "$given" ] || git check-ref-format "refs/heads/$given" || die 2 "invalid base branch: $given"
 main=$(bash "$here/../../maestro-working-principles/scripts/resolve-base.sh" ${given:+"$given"}) || {
-	[ $? != 2 ] || die 2 "the agent notes' Base branch: line names no valid branch"
+	rc=$?
+	[ $rc != 2 ] || [ -z "$given" ] || die 2 "invalid base branch: $given"
+	[ $rc != 2 ] || die 2 "the agent notes' Base branch: line names no valid branch"
 	[ -z "$given" ] || die 9 "can't use $given as the base branch"
 	die 9 "no trusted base branch; fix what the line above names, or pass the base branch after $target"
 }
-declared=${main#* } main=${main%% *}
+in_use='' declared=${main#* } main=${main%% *}
+case $declared in *' settings') in_use=1 declared=${declared% settings} ;; esac
 
 # The root files agents read as rules, as main has them since the last
-# fetch; the main checkout's copy only where main has none. A link's text
+# fetch; the main checkout's copy only where main has none and, once a
+# settings file is in use, while it is on main. A link's text
 # there is only its target; followed holds the rules with links followed,
 # and unread=1 says one leads where git can't.
 rules='' followed='' unread=''
 load_rules() {
-	local f at
+	local f at checkout=1
 	rules='' followed='' unread=''
+	! git cat-file -e "$tip:.maestro/project.conf" 2>/dev/null || in_use=1
+	[ -z "$in_use" ] || [ "$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)" = "$main" ] || checkout=''
 	for f in AGENTS.md AGENTS.override.md CLAUDE.md CLAUDE.local.md .claude/CLAUDE.md GEMINI.md \
 		.github/copilot-instructions.md; do
 		if git cat-file -e "$tip:$f" 2>/dev/null; then
@@ -100,7 +106,7 @@ load_rules() {
 			dangling* | loop* | notdir* | *' tree') ;;
 			*) unread=1 ;;
 			esac
-		elif [ -f "$mainwt/$f" ]; then
+		elif [ -n "$checkout" ] && [ -f "$mainwt/$f" ]; then
 			rules+=$(cat "$mainwt/$f")$'\n'
 			followed+=$(cat "$mainwt/$f")$'\n'
 		fi

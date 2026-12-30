@@ -20,7 +20,8 @@ cat >"$root/bin/gh" <<'GH'
 case "$1 $2" in
 "api user") echo me ;;
 "pr view") if [[ $* == *"--jq .headRefOid"* ]]; then jq -r .headRefOid "$FX/pr.json"; else cat "$FX/pr.json"; fi ;;
-"api --paginate") echo '[]' ;;
+"api --paginate") if [ -e "$FX/comments.json" ]; then cat "$FX/comments.json"; else echo '[]'; fi ;;
+"pr merge") jq --arg m "$(cat "$FX/merge")" '.state = "MERGED" | .mergeCommit = {oid: $m}' "$FX/pr.json" >"$FX/x" && mv "$FX/x" "$FX/pr.json" ;;
 "repo view") [ -n "${GH_SAYS-}" ] && echo "$GH_SAYS" ;;
 "auth status" | "api graphql" | 'api repos/{owner}/{repo}') ;;
 *) exit 9 ;;
@@ -35,7 +36,8 @@ if [[ " \$* " == *" ls-remote --symref "* ]]; then
 fi
 exec "$real" "\$@"
 GIT
-chmod +x "$root/bin/gh" "$root/bin/git"
+printf '#!/usr/bin/env bash\necho "$*" >>"$FX/curl"\nprintf 204\n' >"$root/bin/curl"
+chmod +x "$root/bin/gh" "$root/bin/git" "$root/bin/curl"
 fail=0
 r() { : >"$FX/asked"; (cd "$s/m" && PATH="$root/bin:$PATH" "$@") >"$s/out" 2>"$s/err" </dev/null; rc=$?; }
 m() { git -C "$s/m" "$@"; }
@@ -62,6 +64,7 @@ save() { m add -A && m commit -qm "$1"; }
 repo() { # repo <trunk's notes> <the PR's notes> [<branch with settings>...]
 	local b trunk=$1 pr=$2
 	shift 2
+	used=${1:+ settings}
 	rm -rf "$s/o.git" "$s/m"
 	git init -q --bare "$s/o.git"
 	git -C "$s/o.git" symbolic-ref HEAD refs/heads/trunk
@@ -96,7 +99,7 @@ agree() { # agree <base> <what names it> <round cap>: every reader is on the bas
 	local b=$1 declared=$1 mode
 	[ "$2" != default ] || declared=''
 	r bash "$wp/resolve-base.sh"
-	t "the resolver" line "$b $2"
+	t "the resolver" line "$b $2$used"
 	r bash "$wp/base-branch.sh"
 	t "base-branch" [ "$rc:$(cat "$s/out")" = "0:$declared" ]
 	targets "$b"
@@ -251,7 +254,111 @@ only_the_pr_has_settings() {
 	m worktree add -q "$s/p" main
 	echo 'Base branch: main' >"$s/p/AGENTS.md"
 	r bash -c 'cd ../p && bash "$1"' _ "$wp/resolve-base.sh"
-	t "the PR's worktree can't name itself" line "trunk default"
+	t "the PR's worktree can't name itself" line "trunk default settings"
+}
+
+# While trunk's settings are in use, a PR's notes never fill in for the base's.
+loose=$'Parallel QA: yes\nRound cap: 9\nSandbox env: none\nProduction data: none\nPost-release check: https://main.invalid/'
+strict=$'Parallel QA: no\nRound cap: 1\nSandbox env: APP_DATA\nProduction data: /srv/development'
+notes_hold() { # notes_hold <round cap>: development's notes count, not the PR's
+	r bash "$qa/qa-gate.sh" 1 "$H" no
+	t "qa-gate waits, though the PR says yes" eval '[ "$rc" = 3 ] && out qa_start=wait'
+	r bash "$prep" 1
+	t "review-prep's round cap is not the PR's 9" line "round_cap=$1"
+	r bash "$qa/post-release.sh"
+	t "post-release never asks the PR's URL" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ]'
+}
+base_has_notes_and_no_settings() {
+	repo 'Base branch: development' "$loose" trunk
+	m checkout -q development
+	echo "$strict" >"$s/m/AGENTS.md"
+	save notes
+	m push -q origin development
+	m checkout -q main
+	targets development
+	notes_hold 1
+	r env APP_DATA=/srv/development/x bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "sandbox-guard holds development's lists" eval '[ "$rc" = 1 ] && quiet'
+	r env APP_DATA=/srv/other bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "and passes a clean value" line RAN
+	m update-ref -d refs/remotes/origin/development
+	refused_settings
+	t "and says what to fetch" err "git fetch origin development:refs/remotes/origin/development"
+	r bash "$qa/post-release.sh"
+	t "post-release never asks the PR's URL, unfetched" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ]'
+	r bash "$prep" 1
+	t "review-prep fetches development and reads its round cap" line round_cap=1
+}
+base_has_no_notes_and_no_settings() {
+	repo 'Base branch: development' "$loose" trunk
+	targets development
+	notes_hold 2
+}
+
+# HEAD names no branch: a stale origin/HEAD would answer for it.
+head_is_no_branch() {
+	repo 'Base branch: HEAD' '' trunk main
+	m symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+	refused "origin/trunk's AGENTS.md may hide its base branch"
+	refused_settings
+	r bash "$prep" 1 HEAD
+	t "review-prep can't be given HEAD" eval '[ "$rc" = 2 ] && quiet && err "invalid base branch: HEAD"'
+	for name in HEAD head; do # a case-blind disk reads origin/HEAD for both
+		r bash "$wp/resolve-base.sh" "$name"
+		t "the resolver can't be given $name" eval '[ "$rc" = 2 ] && quiet'
+		printf 'Base branch: %s\n' "$name" >"$s/f"
+		r bash "$wp/setting.sh" check --file "$s/f"
+		t "the settings file can't name $name" eval '[ "$rc" = 9 ] && err "bad value for Base branch"'
+	done
+}
+head_is_no_branch_without_settings() {
+	repo '' 'Base branch: HEAD'
+	refused "declares an invalid branch: HEAD"
+}
+
+# A merge asks for the base once, and never asks a PR's URL.
+merge_asks_once() {
+	local g gate reviewed
+	repo '' "$loose" trunk
+	g=$(m rev-parse trunk)
+	m commit-tree -p trunk -p main -m merge "main^{tree}" >"$FX/merge"
+	m push -q origin "$(cat "$FX/merge"):refs/heads/merged"
+	jq -n --arg h "$H" '["Review: GO at ", "QA: pass at "] | map({id: 1, author_association: "OWNER", user: {login: "me"}, body: (. + $h)})' >"$FX/comments.json"
+	gate="$qa/merge-gate.sh 1" reviewed="$qa/merge-reviewed.sh 1 $H trunk $g"
+	export ANSWERS=1
+	for c in "$gate" "$reviewed"; do
+		rm -f "$FX/curl"
+		targets trunk
+		r bash $c
+		t "$(basename "${c%% *}") merges and asks trunk's URL" eval '[ "$rc" = 0 ] && line "$(cat "$FX/merge")" && grep -q -- "-- https://trunk.invalid/\$" "$FX/curl"'
+		t "$(basename "${c%% *}") looks the base up once" [ "$(wc -l <"$FX/asked")" -eq 1 ]
+	done
+	export ANSWERS=0
+	rm -f "$FX/curl"
+	targets trunk
+	r bash $reviewed
+	t "merge-reviewed with no answer asks no URL and says so" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ] && err "no Post-release check"'
+	targets trunk
+	r bash $gate
+	t "merge-gate with no answer merges nothing" eval '[ "$rc" = 6 ] && quiet'
+	r bash "$qa/post-release.sh"
+	t "post-release with no answer asks no URL and says so" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ] && err "no Post-release check"'
+}
+
+# A base given with a space is refused whole, not cut to its first word.
+given_base_is_whole() {
+	local d=$s/design
+	repo '' ''
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run --main 'main backup'
+	t "prune-safe refuses it" eval '[ "$rc" = 2 ] && quiet && err "bad main branch: main backup"'
+	mkdir "$d"
+	touch "$d/sheet-1.png" "$d/a-375.png"
+	printf '%s\n' 'Problem: x' 'Breadboard: x' 'Directions:' 'A: one' 'B: two' 'Pick: A: x' 'States: x' 'Motion: none' 'Reuses: x' \
+		'Criteria:' '1. x at 375px' 'Taste calls: x' >"$d/spec.md"
+	r bash "$sk/maestro-designer/scripts/design-pr.sh" T-1 "$d" --title 'Design: x' --base 'main backup'
+	t "design-pr refuses it" eval '[ "$rc" = 2 ] && err "invalid base branch: main backup"'
+	r bash "$prep" 1 'main backup'
+	t "review-prep refuses it" eval '[ "$rc" = 2 ] && err "invalid base branch: main backup"'
 }
 
 one_place() {
@@ -264,7 +371,8 @@ one_place() {
 
 cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
-	unconfirmed_and_no_settings_on_trunk invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings one_place"
+	unconfirmed_and_no_settings_on_trunk invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
+	base_has_notes_and_no_settings base_has_no_notes_and_no_settings head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx
@@ -277,7 +385,7 @@ i=0
 for c in $cases; do
 	(run "$c") &
 	i=$((i + 1))
-	[ $((i % 5)) != 0 ] || wait
+	[ $((i % 8)) != 0 ] || wait
 done
 wait
 for c in $cases; do

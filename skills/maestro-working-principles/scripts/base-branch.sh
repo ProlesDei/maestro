@@ -11,4 +11,4 @@
 set -u
 
 found=$(bash "$(dirname "$0")/resolve-base.sh") || exit
-[ "${found#* }" = default ] || echo "${found%% *}"
+case ${found#* } in default | "default settings") ;; *) echo "${found%% *}" ;; esac

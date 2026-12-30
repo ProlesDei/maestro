@@ -124,11 +124,13 @@ stop() { echo "stop=$1"; exit 3; }
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" design-pr || exit
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 
-[[ -n $base ]] || base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
-	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
-	die 1 "no trusted base branch; pass --base"
-}
-base=${base%% *}
+if [[ -z $base ]]; then
+	base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+		[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
+		die 1 "no trusted base branch; pass --base"
+	}
+	base=${base%% *}
+fi
 git check-ref-format "refs/heads/$base" || die 2 "invalid base branch: $base"
 
 web=$(maestro_repo_view url .url) || die 1 "gh can't read this repo"

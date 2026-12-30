@@ -49,11 +49,11 @@ bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 fields=state,headRefOid,baseRefName,isCrossRepository,mergeCommit
 view=$(maestro_pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
-main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+trusted=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
 	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
 	die 6 "no trusted base branch"
 }
-main=${main%% *}
+main=${trusted%% *}
 head=$(jq -r .headRefOid <<<"$view")
 [[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
 why=$(jq -r --arg main "$main" '[
@@ -146,7 +146,7 @@ if [[ -n $dry ]]; then
 	exit 0
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
-release_url=$(post_release_url)
+release_url=$(post_release_url "$trusted")
 out=$(maestro_pr "${cmd[@]}" 2>&1) || true
 out=${out//$'\n'/ }
 view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
