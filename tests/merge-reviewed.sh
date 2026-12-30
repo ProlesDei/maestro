@@ -21,7 +21,7 @@ cat "$fixture/$n.out"
 exit "$(cat "$fixture/$n.rc")"
 STUB
 chmod +x "$tmp/bin/gh"
-git init -q --bare "$tmp/origin"
+git init -q --bare -b base "$tmp/origin"
 git init -q "$tmp/work"
 cd "$tmp/work"
 git config user.name Test

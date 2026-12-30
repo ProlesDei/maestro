@@ -171,15 +171,12 @@ ask_default() {
 # and no settings file in sight. A failed fetch is an error; no answer from
 # origin is one only for the first kind.
 see_default() {
-	local some=''
 	[ -n "$mainwt" ] && git remote get-url origin >/dev/null 2>&1 || return 0
 	case $(git config --get-all remote.origin.fetch) in
 	*'refs/heads/*:refs/remotes/origin/*'*)
 		! git rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' >/dev/null 2>&1 && ! in_use || return 0 ;;
-	*) some=1 ;;
 	esac
-	learn_default || [ -z "$some" ] || ask_default
-	[ -n "$default" ] && valid_branch "$default" || return 0
+	ask_default
 	[ -z "$(tip_of "$default")" ] || return 0
 	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no origin \
 		"+refs/heads/$default:refs/remotes/origin/$default" >/dev/null 2>&1 </dev/null
