@@ -9,8 +9,11 @@
 #     " settings" while a settings file is in use.
 #     <branch> is a base the caller was given: see below.
 #   resolve-base.sh --settings
-#     The first two words only, or nothing, and no question to the remote,
-#     while no settings file is in use.
+#     The first two words only, or nothing while no settings file is in use.
+#
+# A clone that may lack the default branch, such as one of a PR's branch alone,
+# fetches it first, so its settings file is seen. With no settings file, no
+# other clone asks the remote unless rule 3 below does.
 #
 # Trust order. A branch never counts for its name, or because a PR targets
 # it: main may be a PR's own branch.
@@ -143,18 +146,45 @@ in_use() {
 		git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "tree" && !seen[$1]++ { print $1 }')"
 	return 1
 }
-# ask_default: default is the branch the remote names, or this fails.
-ask_default() {
+# learn_default: default is the branch origin names, or empty: then 1 when it
+# didn't answer, 0 when it names none.
+learn_default() {
+	local answer='' rc=0
 	[ -z "$default" ] || return 0
 	if git remote get-url origin >/dev/null 2>&1; then
-		default=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null |
-			sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
+		answer=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null) || rc=1
+		default=$(printf '%s\n' "$answer" | sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
 	fi
+	[ -n "$default" ] || return $rc
+}
+# ask_default: default is the branch origin, else GitHub, names, or this fails.
+ask_default() {
+	learn_default
 	if [ -z "$default" ] && command -v gh >/dev/null 2>&1; then
 		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null)
 	fi
 	[ -n "$default" ] && valid_branch "$default" ||
 		base_fail "can't tell the base branch: origin didn't name its default branch"
+}
+# see_default: fetch the default branch where this clone may lack it: one set to
+# fetch only some branches, or one with no origin/HEAD, which a full clone has,
+# and no settings file in sight. A failed fetch is an error; no answer from
+# origin is one only for the first kind.
+see_default() {
+	local some=''
+	[ -n "$mainwt" ] && git remote get-url origin >/dev/null 2>&1 || return 0
+	case $(git config --get-all remote.origin.fetch) in
+	*'refs/heads/*:refs/remotes/origin/*'*)
+		! git rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' >/dev/null 2>&1 && ! in_use || return 0 ;;
+	*) some=1 ;;
+	esac
+	learn_default || [ -z "$some" ] || ask_default
+	[ -n "$default" ] && valid_branch "$default" || return 0
+	[ -z "$(tip_of "$default")" ] || return 0
+	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no origin \
+		"+refs/heads/$default:refs/remotes/origin/$default" >/dev/null 2>&1 </dev/null
+	[ -n "$(tip_of "$default")" ] ||
+		base_fail "can't fetch origin/$default to read its settings; run git fetch origin $default:refs/remotes/origin/$default"
 }
 
 # With a settings file in use, prints the base and returns 0; else returns 1.
@@ -207,6 +237,7 @@ resolve_base() {
 	if [ "${1-}" = --settings ]; then only=1; else given=${1-}; fi
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+	see_default
 	! settings_base || return 0
 	[ -z "$only" ] || return 0
 	if [ -n "$given" ]; then echo "$given argument"; return 0; fi

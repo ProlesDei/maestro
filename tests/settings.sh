@@ -418,7 +418,7 @@ sg "none in the file never clears the notes' lists" "$lists" "$nones" 1 "sandbox
 sg "none in the notes never clears the file's lists" "$nones" "$lists" 1 "sandbox: refused"
 sg "the file adds a var to the notes'" "Sandbox env: none\nProduction data: $prod\n" 'Sandbox env: APP_DATA\n' 1 "sandbox: refused"
 sg "the file adds an entry to the notes'" 'Sandbox env: APP_DATA\nProduction data: /srv/x\n' "Production data: $prod\n" 1 "sandbox: refused"
-sg "a clean value passes both lists" "$lists" 'Production data: s3://bucket\n' 0 "sandbox: ok APP_DATA" postgres://localhost/test
+sg "a clean value passes both lists" "$lists" 'Sandbox env: APP_DATA\nProduction data: s3://bucket\n' 0 "sandbox: ok APP_DATA" postgres://localhost/test
 sg "the file's none alone runs" '' "$nones" 0 "sandbox: ok none"
 sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
@@ -428,7 +428,13 @@ for half in 'Production data: none\n' 'Production data: /srv/decoy\n' 'Sandbox e
 	sg "a checkout can't supply the missing Production data (${half:-no notes})" "$half" 'Sandbox env: APP_DATA\n' 3 "sandbox: undeclared"
 done
 sg "nor say none for the missing Sandbox env" 'Sandbox env: none\n' "Production data: $prod\n" 3 "sandbox: undeclared"
-sg "but a var it names is checked and runs clean" 'Sandbox env: APP_DATA\n' "Production data: $prod\n" 0 "sandbox: ok APP_DATA" postgres://localhost/test
+for half in 'Sandbox env: UNRELATED\n' 'Sandbox env: UNRELATED\nProduction data: none\n' 'Sandbox env: APP_DATA\nProduction data: /srv/decoy\n'; do
+	export UNRELATED=x
+	sg "nor name a var for it ($half)" "$half" "Production data: $prod\n" 3 "sandbox: undeclared" postgres://localhost/test
+	unset UNRELATED
+done
+(cd "$s/p" && : >AGENTS.md && UNRELATED=x bash "$wp/sandbox-guard.sh" UNRELATED -- echo RAN) >"$s/out" 2>"$s/err"
+if [ $? = 3 ] && [ ! -s "$s/out" ]; then ok "sandbox-guard: nor can an argument"; else bad "sandbox-guard: nor can an argument"; fi
 sg "and the file's own none completes it" 'Production data: /srv/x\n' 'Sandbox env: APP_DATA\nProduction data: none\n' 0 "sandbox: ok APP_DATA"
 printf 'Sandbox env: APP_DATA\n' >"$s/w/AGENTS.md"
 git -C "$s/w" add AGENTS.md

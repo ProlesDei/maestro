@@ -48,9 +48,9 @@ if [[ $rc == 0 ]]; then
 	warn_lines <<<"${found%"$base"}"
 	base=${base%% *}
 	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
-elif [[ $rc == 9 ]] && ! git remote get-url origin >/dev/null 2>&1; then
+elif [[ $rc == 9 ]] && ! git remote get-url origin >/dev/null 2>&1 &&
+	in_use=$(bash "$scripts/resolve-base.sh" --settings 2>/dev/null) && [[ -z $in_use ]]; then
 	base=main
-	bash "$scripts/setting.sh" check 2>&1 >/dev/null | warn_lines
 else
 	warn_lines <<<"$found"
 fi

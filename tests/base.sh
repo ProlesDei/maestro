@@ -343,6 +343,80 @@ development_unfetched_settings_on_the_pr() {
 	t "review-prep fetches development and reads its round cap" line round_cap=3
 }
 
+# A clone of the PR's branch alone, which holds no settings file, still reads
+# trunk's: each reader starts with trunk never fetched.
+pr_clone() { # pr_clone <single | fetched>: how the clone came to hold only main
+	rm -rf "$s/m"
+	if [ "$1" = single ]; then git clone -q --single-branch -b main "file://$s/o.git" "$s/m"
+	else
+		git init -q -b main "$s/m"
+		m remote add origin "file://$s/o.git"
+		m fetch -q origin +refs/heads/main:refs/remotes/origin/main
+		m reset -q --hard origin/main
+		m symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null
+	fi
+}
+sees_trunk() { # sees_trunk <single | fetched>
+	pr_clone "$1"
+	r bash "$wp/resolve-base.sh"
+	t "the resolver ($1)" line "trunk default settings"
+	pr_clone "$1"
+	r bash "$wp/setting.sh" get 'Round cap'
+	t "setting.sh ($1)" line 1
+	pr_clone "$1"
+	targets trunk
+	r bash "$prep" 1
+	t "review-prep ($1)" eval 'line main=trunk && line round_cap=1'
+	pr_clone "$1"
+	r bash "$qa/qa-gate.sh" 1 "$H" no
+	t "qa-gate waits ($1)" out qa_start=wait
+	pr_clone "$1"
+	r env APP_DATA=/srv/trunk/x bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "sandbox-guard holds trunk's lists ($1)" eval '[ "$rc" = 1 ] && quiet'
+	pr_clone "$1"
+	rm -f "$FX/curl"
+	r bash "$qa/post-release.sh"
+	t "post-release asks trunk's URL ($1)" grep -q 'https://trunk.invalid/$' "$FX/curl"
+}
+single_branch_clone() {
+	repo '' "$loose" trunk
+	sees_trunk single
+}
+clone_that_fetched_only_the_pr() {
+	repo '' "$loose" trunk
+	sees_trunk fetched
+}
+single_branch_clone_with_the_prs_settings() {
+	repo '' "$loose" trunk main
+	sees_trunk single
+}
+single_branch_clone_no_answer() {
+	export ANSWERS=0
+	repo '' $'Base branch: main\n'"$loose" trunk
+	pr_clone single
+	refused "$nobase"
+	refused_settings
+}
+single_branch_clone_no_settings() {
+	repo '' 'Base branch: development'
+	pr_clone single
+	r bash "$wp/resolve-base.sh"
+	t "with no settings anywhere the notes count as before" line "development AGENTS.md"
+}
+
+# No origin: preflight keeps the refusal while settings are in use.
+no_origin() {
+	repo '' "$loose" main
+	m remote remove origin
+	r bash "$wp/resolve-base.sh"
+	t "the resolver refuses" eval '[ "$rc" = 9 ] && quiet'
+	r bash "$wp/preflight.sh"
+	t "preflight warns and names no base" only_warns "$nobase"
+	m rm -qr .maestro
+	r bash "$wp/preflight.sh"
+	t "preflight with no settings is as before" line base=main
+}
+
 # HEAD names no branch: a stale origin/HEAD would answer for it.
 head_is_no_branch() {
 	repo 'Base branch: HEAD' '' trunk main
@@ -421,7 +495,8 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
 	unconfirmed_and_no_settings_on_trunk invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
-	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
+	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
+	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_no_settings no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx
