@@ -26,6 +26,9 @@ git init -q repo
 cd repo
 git checkout -qb main
 git commit -qm root --allow-empty
+git init -q --bare -b main "$tmp/origin"
+git remote add origin "$tmp/origin"
+git push -q origin main
 run 0
 has "gh isn't installed"
 has 'base=main'
@@ -89,8 +92,6 @@ git branch dev
 git commit -qm main-only --allow-empty
 git checkout -qb ticket
 git commit -qm ticket --allow-empty
-git init -q --bare -b main "$tmp/origin"
-git remote add origin "$tmp/origin"
 git push -q origin main dev
 git update-ref -d refs/remotes/origin/main
 before=$(git rev-parse HEAD)

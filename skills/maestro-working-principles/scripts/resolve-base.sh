@@ -46,6 +46,8 @@
 set -u
 
 conf=.maestro/project.conf
+base_remote=$(git remote 2>/dev/null) || base_remote=''
+case $base_remote in '' | *$'\n'*) base_remote=origin ;; esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
 
@@ -74,7 +76,7 @@ valid_branch() {
 	case $1 in [Hh][Ee][Aa][Dd]) return 1 ;; esac
 	git check-ref-format "refs/heads/$1"
 }
-tip_of() { git rev-parse -q --verify "refs/remotes/origin/$1^{commit}" 2>/dev/null; }
+tip_of() { git rev-parse -q --verify "refs/remotes/$base_remote/$1^{commit}" 2>/dev/null; }
 # on_base <base>: the main checkout, mainwt, is on it.
 on_base() { [ "$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)" = "$1" ]; }
 # base_text <base> <path>: text is <base>'s own copy: origin/<base>'s, else the
@@ -142,7 +144,7 @@ in_use() {
 	[ ! -f "$mainwt/$conf" ] || return 0
 	while IFS= read -r tree; do
 		! git rev-parse -q --verify "$tree:${conf##*/}" >/dev/null 2>&1 || return 0
-	done <<<"$(git for-each-ref --format="%(objectname):${conf%/*}" refs/remotes/origin 2>/dev/null |
+	done <<<"$(git for-each-ref --format="%(objectname):${conf%/*}" "refs/remotes/$base_remote" 2>/dev/null |
 		git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "tree" && !seen[$1]++ { print $1 }')"
 	return 1
 }
@@ -150,8 +152,8 @@ in_use() {
 # didn't answer, 0 when it names none.
 learn_default() {
 	local answer
-	git remote get-url origin >/dev/null 2>&1 || return 1
-	answer=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null) || return 1
+	git remote get-url "$base_remote" >/dev/null 2>&1 || return 1
+	answer=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref "$base_remote" HEAD 2>/dev/null </dev/null) || return 1
 	default_oid=$(printf '%s\n' "$answer" | awk '$2 == "HEAD" { print $1 }')
 	default=$(printf '%s\n' "$answer" | sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
 }
@@ -163,7 +165,7 @@ ask_default() {
 		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null) &&
 			valid_branch "$default" && return 0
 	fi
-	base_fail "can't tell the base branch: origin didn't name its default branch"
+	base_fail "can't tell the base branch: $base_remote didn't name its default branch"
 }
 # see_default: fetch the default branch where this clone may lack it: one set to
 # fetch only some branches, or one with no origin/HEAD, which a full clone has,
@@ -171,29 +173,29 @@ ask_default() {
 # origin is one only for the first kind.
 see_default() {
 	local current
-	git remote get-url origin >/dev/null 2>&1 || return 0
+	git remote get-url "$base_remote" >/dev/null 2>&1 || base_fail "no remote to read $default from"
 	current=$(tip_of "$default") || current=''
 	if [ -z "$current" ]; then
-		case $(git config --get-all remote.origin.fetch) in
-		*'refs/heads/*:refs/remotes/origin/*'*)
+		case $(git config --get-all "remote.$base_remote.fetch") in
+		*'refs/heads/*:refs/remotes/'"$base_remote"'/*'*)
 			if in_use && ! on_base "$default"; then
-				base_fail "no origin/$default to read the base branch from; run git fetch origin $default:refs/remotes/origin/$default"
+				base_fail "no $base_remote/$default to read the base branch from; run git fetch $base_remote $default:refs/remotes/$base_remote/$default"
 			fi ;;
 		esac
 	elif [ "$current" = "$default_oid" ]; then
 		return 0
 	fi
 	fetch_tip "$default"
-	current=$(tip_of "$default") || base_fail "no origin/$default to read the base branch from"
-	[ -z "$default_oid" ] || [ "$default_oid" = "$current" ] || base_fail "origin/$default changed during fetch; retry"
+	current=$(tip_of "$default") || base_fail "no $base_remote/$default to read the base branch from"
+	[ -z "$default_oid" ] || [ "$default_oid" = "$current" ] || base_fail "$base_remote/$default changed during fetch; retry"
 	default_oid=$current
 }
 
 fetch_tip() {
-	git symbolic-ref -q "refs/remotes/origin/$1" >/dev/null 2>&1 && base_fail "origin/$1 is a symbolic ref"
-	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no origin \
-		"+refs/heads/$1:refs/remotes/origin/$1" >/dev/null 2>&1 </dev/null ||
-		base_fail "can't fetch origin/$1 to read its settings; run git fetch origin $1:refs/remotes/origin/$1"
+	git symbolic-ref -q "refs/remotes/$base_remote/$1" >/dev/null 2>&1 && base_fail "$base_remote/$1 is a symbolic ref"
+	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" \
+		"+refs/heads/$1:refs/remotes/$base_remote/$1" >/dev/null 2>&1 </dev/null ||
+		base_fail "can't fetch $base_remote/$1 to read its settings; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
 }
 
 emit_base() {
@@ -204,11 +206,11 @@ emit_base() {
 	if [ -n "$sandbox" ]; then
 		if [ "$branch" != "$default" ]; then
 			[ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
-				base_fail "no origin/$branch to read; run git fetch origin $branch:refs/remotes/origin/$branch"
+				base_fail "no $base_remote/$branch to read; run git fetch $base_remote $branch:refs/remotes/$base_remote/$branch"
 			fetch_tip "$branch"
 			oid=$(tip_of "$branch")
 		fi
-		[ -n "$oid" ] || base_fail "no origin/$branch to read"
+		[ -n "$oid" ] || base_fail "no $base_remote/$branch to read"
 		echo "$branch $oid"
 	elif [ -z "$only" ]; then
 		echo "$branch $source$suffix"
@@ -221,12 +223,12 @@ emit_base() {
 settings_base() {
 	local tip=$default_oid trusted trusted_by hidden why
 	in_use || return 1
-	[ -n "$tip" ] || base_fail "no origin/$default to read the base branch from"
+	[ -n "$tip" ] || base_fail "no $base_remote/$default to read the base branch from"
 	declared "$tip:"
 	trusted=$base trusted_by=$by hidden=$broken
 	if [ -n "$trusted" ]; then
 		[ -n "$only" ] || [ -z "$hidden" ] ||
-			echo "base-branch: using $trusted from $trusted_by; origin/$default's $hidden has an error" >&2
+			echo "base-branch: using $trusted from $trusted_by; $base_remote/$default's $hidden has an error" >&2
 		[ -n "$only$given" ] || ! notes_base "$mainwt/" || [ "$base" = "$trusted" ] ||
 			echo "base-branch: using $trusted from $trusted_by; ${by##*/} says $base" >&2
 	elif [ -n "$hidden" ]; then
@@ -235,20 +237,20 @@ settings_base() {
 			[ -n "$only" ] || valid_notes
 		elif [ "$given" != "$default" ]; then
 			[ "$hidden" != "$conf" ] || ! at "$tip:" "$conf" || file_base >/dev/null
-			base_fail "origin/$default's $hidden may hide its base branch"
+			base_fail "$base_remote/$default's $hidden may hide its base branch"
 		fi
 		trusted=$default trusted_by=default
 	else
 		trusted=$default trusted_by=default
 		declared "$mainwt/"
-		why="origin/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to origin/$default's agent notes"
+		why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
 		if [ -z "$base" ] && [ "$broken" = "$conf" ] && { ! on_base "$default" || ! has "$tip"; }; then
 			base='?'
 			has "$tip" || why="the main checkout's $conf may hide its base branch"
 		fi
 		if [ -n "$base" ] && [ "$base" != "$default" ]; then
 			has "$tip" || base_fail "$why"
-			echo "base-branch: using origin/$default's $conf: $why" >&2
+			echo "base-branch: using $base_remote/$default's $conf: $why" >&2
 			trusted_by=unconfirmed
 		fi
 	fi

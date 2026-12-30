@@ -533,6 +533,7 @@ misleading git main named on main trunk
 symbolic git trunk plain off main refuse
 absent git trunk plain off absent trunk
 upstream down trunk self on settings refuse
+upstream api main named off main trunk
 ROWS
 	[ "$fail" != 0 ] || echo "ok: base matrix, $row rows"
 }
@@ -545,13 +546,23 @@ single_branch_clone_no_settings() {
 
 # No origin: preflight keeps the refusal while settings are in use.
 no_origin() {
-	repo '' "$loose" main
+	repo '' "$loose" trunk main
 	m remote remove origin
 	r bash "$wp/resolve-base.sh"
 	t "the resolver refuses" eval '[ "$rc" = 9 ] && quiet'
 	r bash "$wp/preflight.sh"
 	t "preflight warns and names no base" only_warns "$nobase"
 	m rm -qr .maestro
+	r bash "$wp/preflight.sh"
+	t "preflight without a trusted remote omits the base" only_warns "$nobase"
+	m update-ref refs/remotes/origin/trunk trunk
+	r bash "$wp/resolve-base.sh"
+	t "the resolver refuses leftover fetched settings" eval '[ "$rc" = 9 ] && quiet'
+	r bash "$wp/preflight.sh"
+	t "preflight with leftover fetched settings omits the base" only_warns "$nobase"
+	m update-ref -d refs/remotes/origin/trunk
+	save "remove settings"
+	m remote add origin .
 	r bash "$wp/preflight.sh"
 	t "preflight with no settings is as before" line base=main
 }
