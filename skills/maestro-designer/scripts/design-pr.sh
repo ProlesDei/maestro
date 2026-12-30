@@ -124,16 +124,11 @@ stop() { echo "stop=$1"; exit 3; }
 bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh" design-pr || exit
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 
-# The base branch the agent notes declare, else the remote's default.
-[[ -n $base ]] || base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
-	die 2 "the agent notes' Base branch: line names no valid branch"
-if [ -z "$base" ]; then
-	base=$(git ls-remote --symref origin HEAD 2>/dev/null |
-		sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p' || true)
-	[ -n "$base" ] || base=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null || true)
-	base=${base#refs/remotes/origin/}
-	base=${base:-main}
-fi
+[[ -n $base ]] || base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
+	die 1 "no trusted base branch; pass --base"
+}
+base=${base%% *}
 git check-ref-format "refs/heads/$base" || die 2 "invalid base branch: $base"
 
 web=$(maestro_repo_view url .url) || die 1 "gh can't read this repo"

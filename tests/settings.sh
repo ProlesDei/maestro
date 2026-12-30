@@ -326,7 +326,7 @@ mc git add AGENTS.md
 mc git commit -qm confirm
 mc git push -q origin trunk
 is "base-trust: base-branch takes the base trunk names" 0 development - -- mc bash "$wp/base-branch.sh"
-is "base-trust: and so do the settings" 0 "development AGENTS.md" - -- mc bash "$wp/setting.sh" base
+is "base-trust: and so do the settings" 0 "development AGENTS.md" - -- mc bash "$wp/resolve-base.sh" --settings
 mc git remote set-url origin "$s/gone.git"
 is "base-trust: no answer from origin is an error, not a guess" 9 '' "origin didn't name its default branch" -- mc bash "$wp/setting.sh" get 'Parallel QA'
 is "base-trust: for base-branch too" 9 '' "origin didn't name its default branch" -- mc bash "$wp/base-branch.sh"

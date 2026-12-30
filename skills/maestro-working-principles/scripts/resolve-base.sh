@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# resolve-base.sh: the one place that decides the project's base branch.
+# Every script that needs it, or reads settings or notes from it, asks here.
+#
+#   resolve-base.sh [<branch>]
+#     Prints "<base> <what names it>": .maestro/project.conf, AGENTS.md or
+#     CLAUDE.md; argument; default, when no file names one; or unconfirmed,
+#     the default branch against a name only the main checkout holds.
+#     <branch> is a base the caller was given: see below.
+#   resolve-base.sh --settings
+#     For setting.sh: the same, but nothing, and no question to the remote,
+#     while no settings file is in use.
+#
+# Trust order. A branch never counts for its name, or because a PR targets
+# it: main may be a PR's own branch.
+#   With a settings file in use, on the default branch, in the main checkout or
+#   on any branch the rules below would pick:
+#     1. The remote says which branch is its default: git ls-remote, else
+#        GitHub through gh. origin/HEAD may be missing or stale: never read.
+#     2. origin/<default>'s settings file, else its AGENTS.md, else its
+#        CLAUDE.md, may name another base.
+#     3. Else the default branch is the base.
+#     A base only the main checkout names is not trusted, since it may hold a
+#     PR: with a settings file on origin/<default> that branch stays the base,
+#     with a stderr line, else it is an error. A <branch> must be the base
+#     found here; when an error hides that, only the default branch passes, so
+#     the fix can be reviewed.
+#   With none in use:
+#     1. <branch>.
+#     2. The main checkout's AGENTS.md, else its CLAUDE.md, else this
+#        checkout's.
+#     3. The remote's default branch, asked as above.
+#   No answer is exit 9, never a guess.
+#
+# Exit 0; 2: usage, or notes that name an invalid branch; 9: no base can be
+# trusted. The why is on stderr. setting.sh sources it for at and noted.
+# Bash 3.2 safe.
+set -u
+
+conf=.maestro/project.conf
+base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+base_fail() { echo "base-branch: $1" >&2; exit 9; }
+
+# at <"<commit>:" | "<folder>/"> <path>: text is the file's there, a link
+# followed as a checkout follows it; 1 when there is none, 2 when it can't be
+# read.
+at() {
+	local found
+	text=''
+	case $1 in
+	: | /) return 1 ;;
+	*/)
+		[ -f "$1$2" ] || return 1
+		text=$(LC_ALL=C tr -d '\r' <"$1$2") || return 2
+		return 0 ;;
+	esac
+	git rev-parse -q --verify "$1$2" >/dev/null 2>&1 || return 1
+	found=$(printf '%s\n' "$1$2" | git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' 2>/dev/null)
+	case $found in
+	dangling* | loop* | notdir* | *' tree') return 1 ;;
+	*' blob') text=$(git cat-file blob "${found% blob}" 2>/dev/null | LC_ALL=C tr -d '\r'; exit "${PIPESTATUS[0]}") || return 2 ;;
+	*) return 2 ;;
+	esac
+}
+# noted <key>: its lines in text, agent notes, as "Key: value".
+noted() {
+	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" '{
+		sub(/^[ \t]*[-*]?[ \t]*/, "")
+		if (key == "Parallel QA") sub(/^\140/, "")
+		if (index($0, key ":") != 1) next
+		v = substr($0, length(key) + 2)
+		gsub(/[\140\r]/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)
+		if (v != "") print key ": " v
+	}'
+}
+file_base() { printf '%s\n' "$text" | bash "$base_scripts/setting.sh" get --file - 'Base branch'; }
+# declared <where, as at takes it>: base is the one its settings file or its
+# notes name, by that file. broken is a file that may hide it.
+declared() {
+	local f
+	base='' by='' broken=''
+	at "$1" "$conf"
+	case $? in
+	0) if base=$(file_base 2>/dev/null); then by=$conf; else base='' broken=$conf; fi ;;
+	2) broken=$conf ;;
+	esac
+	for f in AGENTS.md CLAUDE.md; do
+		[ -z "$base" ] || break
+		at "$1" "$f"
+		case $? in 1) continue ;; 2) broken=${broken:-$f}; continue ;; esac
+		base=$(noted 'Base branch' | awk 'NR == 1 { print $3 }') by=$f
+		[ -z "$base" ] || git check-ref-format "refs/heads/$base" || base='' broken=${broken:-$f}
+	done
+	[ -n "$base" ] || by=''
+}
+# notes_base <folder/>: base is the one its notes name, by that file's path.
+notes_base() {
+	local f
+	base='' by=''
+	for f in AGENTS.md CLAUDE.md; do
+		at "$1" "$f" || continue
+		base=$(noted 'Base branch' | awk 'NR == 1 { print $3 }') by=$1$f
+		[ -z "$base" ] || return 0
+	done
+	return 1
+}
+valid_notes() {
+	git check-ref-format "refs/heads/$base" || {
+		echo "base-branch: $by declares an invalid branch: $base" >&2
+		exit 2
+	}
+}
+# has <commit>: it holds a settings file.
+has() { [ -n "$1" ] && git rev-parse -q --verify "$1:$conf" >/dev/null 2>&1; }
+tip_of() { git rev-parse -q --verify "refs/remotes/origin/$1^{commit}" 2>/dev/null; }
+# maybe_in_use: the main checkout, or some fetched branch, has a settings file.
+maybe_in_use() {
+	local tree
+	[ -n "$mainwt" ] || return 1
+	[ ! -f "$mainwt/$conf" ] || return 0
+	while IFS= read -r tree; do
+		! git rev-parse -q --verify "$tree:${conf##*/}" >/dev/null 2>&1 || return 0
+	done <<<"$(git for-each-ref --format="%(objectname):${conf%/*}" refs/remotes/origin 2>/dev/null |
+		git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "tree" && !seen[$1]++ { print $1 }')"
+	return 1
+}
+# in_use: the default branch, the main checkout, or a branch anyone here takes
+# as the base has a settings file. A PR's branch that adds one is no reason.
+in_use() {
+	local b
+	! has "$tip" && [ ! -f "$mainwt/$conf" ] || return 0
+	! notes_base "$top/" || ! git check-ref-format "refs/heads/$base" || ! has "$(tip_of "$base")" || return 0
+	for b in "$trusted" "$other" "$given"; do
+		[ -z "$b" ] || ! has "$(tip_of "$b")" || return 0
+	done
+	return 1
+}
+# ask_default: default is the branch the remote names, or this fails.
+ask_default() {
+	[ -z "$default" ] || return 0
+	if git remote get-url origin >/dev/null 2>&1; then
+		default=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null |
+			sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
+	fi
+	if [ -z "$default" ] && command -v gh >/dev/null 2>&1; then
+		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null)
+	fi
+	[ -n "$default" ] && git check-ref-format "refs/heads/$default" ||
+		base_fail "can't tell the base branch: origin didn't name its default branch"
+}
+
+# With a settings file in use, prints the base and returns 0; else returns 1.
+settings_base() {
+	local tip on trusted trusted_by hidden other other_by broken_at why
+	maybe_in_use || return 1
+	ask_default
+	tip=$(tip_of "$default")
+	declared "$tip:"
+	trusted=$base trusted_by=$by hidden=$broken
+	declared "$mainwt/"
+	other=$base other_by=$by broken_at=$broken
+	in_use || return 1
+	on=$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)
+	if [ -z "$tip" ] && [ "$on" != "$default" ]; then
+		base_fail "no origin/$default to read the base branch from; run git fetch origin $default:refs/remotes/origin/$default"
+	fi
+	if [ -n "$trusted" ]; then
+		[ -n "$only" ] || [ -z "$hidden" ] ||
+			echo "base-branch: using $trusted from $trusted_by; origin/$default's $hidden has an error" >&2
+		[ -n "$only$given" ] || ! notes_base "$mainwt/" || [ "$base" = "$trusted" ] ||
+			echo "base-branch: using $trusted from $trusted_by; ${by##*/} says $base" >&2
+	elif [ -n "$hidden" ]; then
+		if [ "$given" != "$default" ]; then
+			[ "$hidden" != "$conf" ] || ! at "$tip:" "$conf" || file_base >/dev/null
+			base_fail "origin/$default's $hidden may hide its base branch"
+		fi
+		trusted=$default trusted_by=default
+	else
+		[ -n "$only$given" ] || ! notes_base "$mainwt/" || valid_notes
+		trusted=$default trusted_by=default
+		why="origin/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to origin/$default's agent notes"
+		if [ -z "$other" ] && [ "$broken_at" = "$conf" ] && { [ "$on" != "$default" ] || ! has "$tip"; }; then
+			other='?'
+			has "$tip" || why="the main checkout's $conf may hide its base branch"
+		fi
+		if [ "$other" = "$default" ]; then trusted_by=$other_by
+		elif [ -n "$other" ]; then
+			has "$tip" || base_fail "$why"
+			echo "base-branch: using origin/$default's $conf: $why" >&2
+			trusted_by=unconfirmed
+		fi
+	fi
+	[ -z "$given" ] || [ "$given" = "$trusted" ] ||
+		base_fail "$given isn't the project's base branch; $trusted is"
+	echo "$trusted $trusted_by"
+}
+
+resolve_base() {
+	local only='' given='' default='' mainwt top base='' by='' broken='' text=''
+	if [ "${1-}" = --settings ]; then only=1; else given=${1-}; fi
+	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+	! settings_base || return 0
+	[ -z "$only" ] || return 0
+	if [ -n "$given" ]; then echo "$given argument"; return 0; fi
+	if notes_base "$mainwt/" || notes_base "$top/"; then
+		valid_notes
+		echo "$base ${by##*/}"
+		return 0
+	fi
+	ask_default
+	echo "$default default"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	case $#:${1-} in
+	0: | 1:--settings) ;;
+	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings]' >&2; exit 2 ;;
+	1:*) git check-ref-format "refs/heads/$1" || { echo "base-branch: invalid base branch: $1" >&2; exit 2; } ;;
+	*) echo 'usage: resolve-base.sh [<branch> | --settings]' >&2; exit 2 ;;
+	esac
+	resolve_base "$@"
+fi

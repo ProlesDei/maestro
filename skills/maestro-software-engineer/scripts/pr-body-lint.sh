@@ -9,8 +9,8 @@
 #     Reads the body from the file; the head is HEAD, and the changed
 #     files are HEAD's diff from <main>.
 #   With --diff-from, the changed files come from git, <main>...<head>;
-#   without it, from gh for a PR and, for a file, from the base branch
-#   the agent notes declare (base-branch.sh), else the remote's default.
+#   without it, from gh for a PR and, for a file, from the project's
+#   base branch (resolve-base.sh).
 #
 # Every body needs the line "No visible UI change" or the line
 # "Screenshots: at <full head sha>" with 4 or more embedded images
@@ -64,13 +64,11 @@ else
 	body=$(cat "$file") || die 6 "can't read $file"
 	head=$(git rev-parse --verify -q HEAD) || die 6 "git couldn't read HEAD"
 	if [ -z "$base" ]; then
-		base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/base-branch.sh") ||
-			die 6 "the agent notes' Base branch: line names no valid branch"
-		if [ -n "$base" ]; then
-			base=origin/$base
-		else
-			base=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || base=origin/main
-		fi
+		base=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+			[ $? != 2 ] || die 6 "the agent notes' Base branch: line names no valid branch"
+			die 6 "no trusted base branch; pass --diff-from <main>"
+		}
+		base=origin/${base%% *}
 	fi
 fi
 if [ -n "$base" ]; then

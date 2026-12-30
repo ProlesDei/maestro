@@ -143,6 +143,7 @@ esac
 EOF
 chmod +x "$s/bin/gh"
 git init -q --bare "$s/origin.git"
+git -C "$s/origin.git" symbolic-ref HEAD refs/heads/main
 git clone -q "$s/origin.git" "$s/w" 2>/dev/null
 (cd "$s/w" && git checkout -q -b main && echo one >a.txt && git add a.txt && git commit -qm base && git push -q origin main &&
 	git checkout -q -b maestro/x && echo two >>a.txt && git commit -qam change && git push -q origin maestro/x)

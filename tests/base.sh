@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# base.sh [<skills folder>]: this tree's skills by default.
+# resolve-base.sh and every script that asks it, on a repo whose default
+# branch is trunk and whose PR is a branch named main. Each branch's settings
+# and files name it, so a reader on the wrong base shows.
+set -u
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+sk=${1:-$repo/skills}
+wp=$sk/maestro-working-principles/scripts qa=$sk/maestro-qa-lead/scripts
+prep=$sk/maestro-code-review/scripts/review-prep.sh
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+real=$(command -v git)
+export HOME=$root GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export MAESTRO_GH_MODE=graphql
+unset GH_REPO GH_HOST APP_DATA
+mkdir "$root/bin"
+cat >"$root/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$1 $2" in
+"api user") echo me ;;
+"pr view") if [[ $* == *"--jq .headRefOid"* ]]; then jq -r .headRefOid "$FX/pr.json"; else cat "$FX/pr.json"; fi ;;
+"api --paginate") echo '[]' ;;
+"repo view") [ -n "${GH_SAYS-}" ] && echo "$GH_SAYS" ;;
+"auth status" | "api graphql" | 'api repos/{owner}/{repo}') ;;
+*) exit 9 ;;
+esac
+GH
+# origin says which branch is its default $ANSWERS times a run, then fails.
+cat >"$root/bin/git" <<GIT
+#!/usr/bin/env bash
+if [[ " \$* " == *" ls-remote --symref "* ]]; then
+	echo x >>"\$FX/asked"
+	[ "\$(wc -l <"\$FX/asked")" -le "\${ANSWERS:-99}" ] || exit 128
+fi
+exec "$real" "\$@"
+GIT
+chmod +x "$root/bin/gh" "$root/bin/git"
+fail=0
+r() { : >"$FX/asked"; (cd "$s/m" && PATH="$root/bin:$PATH" "$@") >"$s/out" 2>"$s/err" </dev/null; rc=$?; }
+m() { git -C "$s/m" "$@"; }
+out() { grep -qF -- "$1" "$s/out"; }
+line() { grep -qxF -- "$1" "$s/out"; }
+err() { grep -qF -- "$1" "$s/err"; }
+quiet() { [ ! -s "$s/out" ]; }
+no_base() { [ "$rc" != 0 ] && quiet && err "$1"; }
+only_warns() { [ "$rc" = 0 ] && out "$1" && ! out base=; }
+# t <name> <command>...: passes when the command does.
+t() {
+	local name=$1
+	shift
+	if "$@"; then echo "ok   $when: $name"
+	else echo "FAIL $when: $name (exit $rc)"; sed 's/^/     /' "$s/out" "$s/err"; fail=1; fi
+}
+
+own() { # own <branch> <round cap>: settings that name the branch
+	mkdir -p "$s/m/.maestro"
+	printf 'Round cap: %s\nParallel QA: %s\nPost-release check: https://%s.invalid/\nSandbox env: APP_DATA\nProduction data: /srv/%s\n' \
+		"$2" "$([ "$1" = main ] && echo yes || echo no)" "$1" "$1" >"$s/m/.maestro/project.conf"
+}
+save() { m add -A && m commit -qm "$1"; }
+repo() { # repo <trunk's notes> <the PR's notes> [<branch with settings>...]
+	local b trunk=$1 pr=$2
+	shift 2
+	rm -rf "$s/o.git" "$s/m"
+	git init -q --bare "$s/o.git"
+	git -C "$s/o.git" symbolic-ref HEAD refs/heads/trunk
+	git clone -q "$s/o.git" "$s/m" 2>/dev/null
+	m checkout -q -b trunk
+	echo x >"$s/m/x"
+	save base
+	m branch development
+	[ -z "$trunk" ] || echo "$trunk" >"$s/m/AGENTS.md"
+	echo x >"$s/m/trunk.css"
+	save trunk
+	m checkout -q -b main
+	rm -f "$s/m/AGENTS.md"
+	[ -z "$pr" ] || echo "$pr" >"$s/m/AGENTS.md"
+	echo x >"$s/m/pr.css"
+	save pr
+	for b; do
+		m checkout -q "$b"
+		case $b in trunk) own trunk 1 ;; development) own development 3 ;; main) own main 9 ;; esac
+		save settings
+	done
+	m checkout -q main
+	m push -q origin trunk development main
+	m symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null
+	H=$(m rev-parse HEAD)
+}
+targets() {
+	jq -n --arg h "$H" --arg b "$1" '{number: 1, url: "https://example.invalid/pull/1", title: "t", body: "", state: "OPEN", isDraft: false,
+		headRefName: "main", headRefOid: $h, baseRefName: $b, isCrossRepository: false, mergeCommit: null}' >"$FX/pr.json"
+}
+agree() { # agree <base> <what names it> <round cap>: every reader is on the base
+	local b=$1 declared=$1 mode
+	[ "$2" != default ] || declared=''
+	r bash "$wp/resolve-base.sh"
+	t "the resolver" line "$b $2"
+	r bash "$wp/base-branch.sh"
+	t "base-branch" [ "$rc:$(cat "$s/out")" = "0:$declared" ]
+	targets "$b"
+	for mode in '' --qa; do
+		r bash "$prep" $mode 1
+		t "review-prep $mode" line "main=$b"
+		t "review-prep $mode gives a PR on $b no stop" line stop=none
+		t "review-prep $mode reads $b's round cap" line "round_cap=$3"
+		m worktree list --porcelain | sed -n 's/^worktree //p' | grep "^$TMPDIR/" | while IFS= read -r c; do m worktree remove --force "$c"; done
+	done
+	targets main
+	r bash "$prep" 1
+	t "review-prep stops a PR on main" out "stop=base main isn't $b"
+	r bash "$qa/merge-gate.sh" --dry-run 1
+	t "merge-gate stops a PR on main" err "base main isn't $b"
+	r bash "$qa/qa-gate.sh" 1 "$H" no
+	t "qa-gate waits, whatever the PR says" out qa_start=wait
+	r bash "$wp/preflight.sh"
+	t "preflight" line "base=$b"
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
+	t "prune-safe" out "main origin/$b"
+	r bash "$sk/maestro-software-engineer/scripts/pr-body-lint.sh" --file "$s/body.md"
+	t "pr-body-lint" [ "$rc:$(grep -c 'pr\.css' "$s/out"):$(grep -c 'trunk\.css' "$s/out")" = "0:1:$([ "$b" = trunk ] && echo 0 || echo 1)" ]
+}
+settings() { # settings <base>: the readers of its settings hold them
+	r bash "$wp/setting.sh" get 'Post-release check'
+	t "setting.sh" line "https://$1.invalid/"
+	r env APP_DATA="/srv/$1/x" bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "sandbox-guard" [ "$rc:$(cat "$s/out")" = 1: ]
+}
+refused() { # refused <why>: no reader picks a base
+	local c
+	targets main
+	for c in "$wp/resolve-base.sh" "$prep 1" "$prep --qa 1" "$prep --check-conflicts 1" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run" \
+		"$qa/merge-gate.sh --dry-run 1" "$sk/maestro-software-engineer/scripts/pr-body-lint.sh --file $s/body.md" "$wp/base-branch.sh"; do
+		r bash $c
+		t "$(basename "${c%% *}")$([[ $c != *--qa* ]] || echo " --qa")$([[ $c != *--check* ]] || echo " --check-conflicts") refuses" no_base "$1"
+	done
+	r bash "$wp/preflight.sh"
+	t "preflight warns and names no base" only_warns "$1"
+}
+refused_settings() { # and none reads a setting
+	r bash "$wp/setting.sh" get 'Round cap'
+	t "setting.sh refuses" eval '[ "$rc" = 9 ] && quiet'
+	r bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "sandbox-guard refuses" eval '[ "$rc" = 9 ] && quiet'
+	r bash "$qa/qa-gate.sh" 1 "$H" no
+	t "qa-gate waits" eval '[ "$rc" = 3 ] && out qa_start=wait'
+}
+named() { # named <base>: naming the PR's branch doesn't make it the base
+	local b=$1
+	targets main
+	r bash "$prep" 1 main
+	t "review-prep refuses main as an argument" eval '[ "$rc" = 9 ] && quiet && err "main isn'\''t the project'\''s base branch; $b is"'
+	targets "$1"
+	r bash "$prep" --check-conflicts 1 "$1"
+	t "review-prep takes $1 as an argument" out "base=$1"
+}
+nobase="origin didn't name its default branch"
+
+# Open case 1: trunk names development, and only trunk has settings.
+only_trunk() {
+	repo 'Base branch: development' '' trunk
+	agree development AGENTS.md 2
+	named development
+}
+only_trunk_pr_names_itself() {
+	repo 'Base branch: development' 'Base branch: main' trunk
+	agree development AGENTS.md 2
+}
+only_trunk_and_the_pr() {
+	repo 'Base branch: development' 'Base branch: main' trunk main
+	agree development AGENTS.md 2
+}
+every_branch_has_settings() {
+	repo 'Base branch: development' 'Base branch: main' trunk development main
+	agree development AGENTS.md 3
+	settings development
+}
+
+# Open case 2: nothing names trunk, and origin answers once.
+undeclared_default_one_answer() {
+	export ANSWERS=1
+	repo '' '' trunk main
+	agree trunk default 1
+	settings trunk
+	named trunk
+}
+pr_names_itself_one_answer() {
+	export ANSWERS=1
+	repo '' 'Base branch: main' trunk main
+	agree trunk unconfirmed 1
+	settings trunk
+}
+no_settings_one_answer() {
+	export ANSWERS=1
+	repo '' ''
+	agree trunk default 2
+}
+
+# No answer: refuse, even when origin/HEAD and the PR both say main.
+no_answer() {
+	export ANSWERS=0
+	repo '' '' trunk main
+	m symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+	refused "$nobase"
+	refused_settings
+	targets main
+	r bash "$prep" 1 main
+	t "review-prep refuses main as an argument" eval '[ "$rc" = 9 ] && quiet'
+}
+no_answer_no_settings() {
+	export ANSWERS=0
+	repo '' ''
+	m symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+	refused "$nobase"
+}
+only_github_answers() {
+	export ANSWERS=0 GH_SAYS=trunk
+	repo '' '' trunk main
+	agree trunk default 1
+}
+
+unconfirmed_and_no_settings_on_trunk() {
+	repo '' 'Base branch: main' main
+	refused "origin/trunk doesn't confirm"
+	refused_settings
+}
+invalid_name_on_trunk() {
+	repo 'Base branch: bad..ref' '' trunk main
+	refused "origin/trunk's AGENTS.md may hide its base branch"
+	refused_settings
+}
+trunk_never_fetched() {
+	repo '' '' trunk main
+	targets trunk
+	m update-ref -d refs/remotes/origin/trunk
+	r bash "$wp/resolve-base.sh"
+	t "the resolver refuses and says what to fetch" eval '[ "$rc" = 9 ] && quiet && err "git fetch origin trunk:refs/remotes/origin/trunk"'
+	refused_settings
+}
+
+# A PR that adds a settings file switches nobody else to these rules, and a
+# worktree's notes can't make its own branch the base.
+only_the_pr_has_settings() {
+	repo '' '' main
+	m checkout -q trunk
+	echo 'Base branch: development' >"$s/m/AGENTS.md"
+	r bash "$wp/resolve-base.sh"
+	t "the main checkout's notes still count" line "development AGENTS.md"
+	rm "$s/m/AGENTS.md"
+	m worktree add -q "$s/p" main
+	echo 'Base branch: main' >"$s/p/AGENTS.md"
+	r bash -c 'cd ../p && bash "$1"' _ "$wp/resolve-base.sh"
+	t "the PR's worktree can't name itself" line "trunk default"
+}
+
+one_place() {
+	local others
+	others=$(grep -rlE 'ls-remote --symref|origin/HEAD|defaultBranchRef|base-branch\.sh"' "$sk" --include='*.sh' | sed 's@.*/@@' | sort | tr '\n' ' ')
+	echo "$others" >"$s/out"
+	: >"$s/err"
+	t "no other script finds the base by itself" [ "$others" = "pr.sh resolve-base.sh " ]
+}
+
+cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
+	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
+	unconfirmed_and_no_settings_on_trunk invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings one_place"
+run() { # run <case>: in a folder of its own, so cases run side by side
+	when=$1 s=$root/$1 rc=0
+	export TMPDIR=$s/tmp FX=$s/fx
+	mkdir -p "$TMPDIR" "$FX"
+	printf 'No visible UI change\nRevert: revert the merge\n' >"$s/body.md"
+	"$1" >"$s/log" 2>&1
+	[ "$fail" = 0 ] && : >"$s/passed"
+}
+i=0
+for c in $cases; do
+	(run "$c") &
+	i=$((i + 1))
+	[ $((i % 5)) != 0 ] || wait
+done
+wait
+for c in $cases; do
+	cat "$root/$c/log"
+	[ -e "$root/$c/passed" ] || { echo "FAIL $c"; fail=1; }
+done
+[ "$fail" = 0 ] && echo "ok: base"
+exit "$fail"

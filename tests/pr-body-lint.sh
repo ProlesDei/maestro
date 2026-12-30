@@ -9,7 +9,7 @@ fail=0
 
 git init -q -b main "$s/r" && cd "$s/r" || exit 1
 git commit -q --allow-empty -m init
-git init -q --bare "$s/o.git" && git remote add origin "$s/o.git" && git push -q origin main && git remote set-head origin main
+git init -q --bare "$s/o.git" && git -C "$s/o.git" symbolic-ref HEAD refs/heads/main && git remote add origin "$s/o.git" && git push -q origin main && git remote set-head origin main
 git switch -q -c work
 mkdir -p src/components && echo x > src/lib.ts && git add . && git commit -q -m lib
 api=$(git rev-parse HEAD)

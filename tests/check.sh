@@ -88,6 +88,7 @@ bash tests/verification-paths.sh || bad "tests/verification-paths.sh"
 bash tests/post-release.sh || bad "tests/post-release.sh"
 bash tests/scripts.sh || bad "tests/scripts.sh"
 out=$(bash tests/settings.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/settings.sh; }
+out=$(bash tests/base.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/base.sh; }
 out=$(bash tests/parity.sh 2>&1) || { echo "$out" | grep -v '^ok '; bad tests/parity.sh; }
 bash tests/preflight.sh || bad "tests/preflight.sh"
 bash tests/external.sh || bad "tests/external.sh"

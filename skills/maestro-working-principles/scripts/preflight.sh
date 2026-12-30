@@ -41,10 +41,20 @@ else
 	warn "$forge"
 fi
 
-issue=$(bash "$scripts/base-branch.sh" 2>&1 >/dev/null)
-if base=$(bash "$scripts/base-branch.sh" 2>/dev/null); then
-	warn_lines <<<"$issue"
-	base=${base:-main}
+found=$(bash "$scripts/resolve-base.sh" 2>&1)
+rc=$? base=''
+if [[ $rc == 0 ]]; then
+	base=${found##*$'\n'}
+	warn_lines <<<"${found%"$base"}"
+	base=${base%% *}
+	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
+elif [[ $rc == 9 ]] && ! git remote get-url origin >/dev/null 2>&1; then
+	base=main
+	bash "$scripts/setting.sh" check 2>&1 >/dev/null | warn_lines
+else
+	warn_lines <<<"$found"
+fi
+if [[ -n $base ]]; then
 	printf 'base=%s\n' "$base"
 	printf -v quoted %q "$base"
 	if ! sha=$(git rev-parse --verify -q "refs/remotes/origin/$base^{commit}" ||
@@ -55,10 +65,7 @@ if base=$(bash "$scripts/base-branch.sh" 2>/dev/null); then
 	elif ! git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
 		warn "HEAD lacks the latest $base. On a ticket branch run sync-main.sh $quoted."
 	fi
-else
-	warn_lines <<<"$issue"
 fi
-bash "$scripts/setting.sh" check 2>&1 >/dev/null | warn_lines
 
 if ! command -v playwright-cli >/dev/null 2>&1; then
 	found='not found'
