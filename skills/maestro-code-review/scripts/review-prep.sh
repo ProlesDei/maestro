@@ -94,17 +94,26 @@ fi
 git check-ref-format "refs/heads/$main" || die 2 "invalid base branch: $main"
 
 # The root files agents read as rules, as main has them since the last
-# fetch; the main checkout's copy only where main has none.
-rules=
+# fetch; the main checkout's copy only where main has none. A link's text
+# there is only its target; followed holds the rules with links followed,
+# and unread=1 says one leads where git can't.
+rules='' followed='' unread=''
 load_rules() {
-	local f
-	rules=
+	local f at
+	rules='' followed='' unread=''
 	for f in AGENTS.md AGENTS.override.md CLAUDE.md CLAUDE.local.md .claude/CLAUDE.md GEMINI.md \
 		.github/copilot-instructions.md; do
 		if git cat-file -e "$tip:$f" 2>/dev/null; then
 			rules+=$(git cat-file blob "$tip:$f")$'\n'
+			at=$(git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' <<<"$tip:$f")
+			case $at in
+			*' blob') followed+=$(git cat-file blob "${at% blob}")$'\n' ;;
+			dangling* | loop* | notdir* | *' tree') ;;
+			*) unread=1 ;;
+			esac
 		elif [ -f "$mainwt/$f" ]; then
 			rules+=$(cat "$mainwt/$f")$'\n'
+			followed+=$(cat "$mainwt/$f")$'\n'
 		fi
 	done
 }
@@ -465,12 +474,16 @@ fi
 # the lower of the two wins, and an error in the file that may hide it
 # caps at 2. settings_warn, printed only when there is one, names each
 # settings error, a file that disagrees with the notes or raises the cap.
+# Notes that are links count as the files they lead to: the lower cap wins,
+# and a link git can't follow caps at 2.
 round_cap=2 noted='' re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
-if [[ $rules =~ $re ]]; then
+for text in "$rules" "$followed"; do
+	[[ $text =~ $re ]] || continue
 	round_cap=${BASH_REMATCH[2]}
 	[[ $round_cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $round_cap isn't 1 to 9"
-	noted=$round_cap
-fi
+	[ -n "$noted" ] && [ "$noted" -lt "$round_cap" ] || noted=$round_cap
+	round_cap=$noted
+done
 setting() { bash "$here/../../maestro-working-principles/scripts/setting.sh" "$1" --base "$main" "${@:2}"; }
 settings_warn=$(setting check 2>&1 >/dev/null | tr '\n' ';' || true)
 settings_warn=${settings_warn%;}
@@ -484,6 +497,7 @@ elif [ -n "$cap" ]; then
 	fi
 	[ -n "$noted" ] && [ "$noted" -lt "$cap" ] || round_cap=$cap
 fi
+[ -z "$unread" ] || [ "$round_cap" -le 2 ] || round_cap=2
 # rounds_left: review Kickbacks left before a NO-GO must escalate. A
 # Kickback is any NO-GO form the skills read: post-verdict.sh's
 # "Kickback: <n> blocker(s)", or wait-review.sh's older "Review: NO-GO",

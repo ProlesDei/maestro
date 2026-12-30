@@ -38,6 +38,7 @@ chmod +x "$s/bin/gh" "$s/bin/curl"
 export PATH=$s/bin:$PATH
 
 git init -q --bare "$s/origin.git"
+git -C "$s/origin.git" symbolic-ref HEAD refs/heads/main
 git clone -q "$s/origin.git" "$s/w" 2>/dev/null
 cd "$s/w" || exit 2
 git checkout -q -b main
@@ -173,7 +174,8 @@ same "review-prep, bad base" 2 $prep 1
 same "review-prep, bad round cap" 1 $prep 1 main
 same "sandbox-guard, none" 0 $wp/sandbox-guard.sh -- echo RAN
 notes '' 'Base branch: dev\nRound cap: 9\nParallel QA: yes\n'
-same "base-branch, this worktree's notes" 0 $wp/base-branch.sh
+# With a file, this worktree's notes never name the base.
+[ -z "$ref" ] || same "base-branch, this worktree's notes" 0 $wp/base-branch.sh
 # With a file, only the base branch's notes start QA early.
 [ -z "$ref" ] || same "qa-gate, this worktree's notes" 0 $qa/qa-gate.sh 1 "$H" no
 same "review-prep, this worktree's notes" 0 $prep 1 main

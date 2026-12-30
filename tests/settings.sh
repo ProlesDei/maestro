@@ -86,6 +86,8 @@ is "no command is usage" 2 '' usage -- bash "$wp/setting.sh"
 
 # Which copy counts: main checkout w, PR worktree p.
 git init -q --bare "$s/origin.git"
+head() { git -C "$s/${2-origin}.git" symbolic-ref HEAD "refs/heads/$1"; } # the remote's default branch
+head main
 git clone -q "$s/origin.git" "$s/w" 2>/dev/null
 cd "$s/w" || exit 1
 git checkout -q -b main
@@ -139,9 +141,9 @@ conf "$s/w" 'Base branch: dev\nRound cap: 7\n'
 git -C "$s/w" commit -qam dev
 git -C "$s/w" push -q origin dev
 is "a base only the main checkout names is not trusted" 0 5 "origin/main doesn't confirm" -- st get 'Round cap'
-git -C "$s/w" remote set-head origin dev
+head dev
 is "the remote's default branch is the base" 0 7 - -- st get 'Round cap'
-git -C "$s/w" remote set-head origin main
+head main
 git -C "$s/w" update-ref refs/keep refs/remotes/origin/main
 for f in AGENTS.md .maestro/project.conf; do
 	git -C "$s/w" checkout -q -B tmp refs/keep
@@ -158,22 +160,36 @@ is "--base picks another" 0 5 - -- st get --base main 'Round cap'
 
 # base-branch.sh
 bb() { (cd "$s/p" && bash "$wp/base-branch.sh"); }
+pub() { # what the main checkout holds, landed on dev
+	git -C "$s/w" add -A
+	git -C "$s/w" commit -qm pub --allow-empty
+	git -C "$s/w" push -q origin dev
+}
+head dev
 is "base-branch: the file sets it" 0 dev - -- bb
 echo 'Base branch: old' >"$s/w/AGENTS.md"
+pub
 is "base-branch: the file beats the notes and says so" 0 dev "using dev from .maestro/project.conf; AGENTS.md says old" -- bb
 conf "$s/w" 'Base brnach: dev\n'
+pub
+git -C "$s/w" push -q origin dev:old
 is "base-branch: a typo falls to the notes and says so" 0 old "project.conf has an error" -- bb
 rm "$s/w/AGENTS.md"
+pub
 is "base-branch: a typo with no notes line is 9, not a guess" 9 '' "unknown key: Base brnach" -- bb
+head main
 is "a hidden base off the default branch is not trusted" 0 5 "origin/main doesn't confirm" -- st get 'Round cap'
+head dev
 echo 'Base branch: maestro/x' >"$s/p/AGENTS.md"
 is "base-branch: a typo never falls to this worktree's notes" 9 '' "unknown key: Base brnach" -- bb
 rm "$s/p/AGENTS.md"
 conf "$s/w" 'Base branch: bad..ref\n'
+pub
 is "base-branch: a bad name in the file is 9" 9 '' "bad value for Base branch" -- bb
 conf "$s/w" 'Colour: red\n'
+pub
 is "base-branch: an unrelated typo blocks nothing" 0 '' - -- bb
-git -C "$s/w" checkout -q -- .maestro
+head main
 git -C "$s/w" checkout -q main
 
 # preflight.sh
@@ -243,6 +259,7 @@ mc() { (cd "$s/m" && "$@"); }
 for base in with none; do
 	rm -rf "$s/mo.git" "$s/m"
 	git init -q --bare "$s/mo.git"
+	head main mo
 	git clone -q "$s/mo.git" "$s/m" 2>/dev/null
 	mc git checkout -q -b main
 	echo x >"$s/m/x"
@@ -271,6 +288,74 @@ for base in with none; do
 		"qa_start=wait: no review verdict at $(mc git rev-parse HEAD) yet" "origin/main doesn't confirm" -- mc bash "$qa/qa-gate.sh" 1 "$(mc git rev-parse HEAD)" no
 	cp "$FX/keep.json" "$FX/pr.json"
 done
+
+# base-trust: the default branch is trunk, a PR is named main, and origin/HEAD
+# is missing or stale. The base also has no settings file of a PR's making.
+rm -rf "$s/mo.git" "$s/m"
+git init -q --bare "$s/mo.git"
+head trunk mo
+git clone -q "$s/mo.git" "$s/m" 2>/dev/null
+mc git checkout -q -b trunk
+conf "$s/m" 'Parallel QA: no\nRound cap: 1\nSandbox env: APP_DATA\nProduction data: postgres://db.invalid/app\n'
+mc git add -A
+mc git commit -qm base
+mc git push -q origin trunk trunk:development
+mc git checkout -q -b main
+conf "$s/m" 'Parallel QA: yes\nRound cap: 9\nSandbox env: none\nProduction data: none\n'
+mc git commit -qam pr
+mc git push -q origin main
+cp "$FX/pr.json" "$FX/keep.json"
+mh=$(mc git rev-parse HEAD)
+jq --arg h "$mh" '.headRefOid = $h | .headRefName = "main" | .baseRefName = "trunk"' "$FX/keep.json" >"$FX/pr.json"
+agree() { # agree <when> <stderr part, or ->: every reader is on trunk, not on the PR
+	is "base-trust: settings come from trunk, $1" 0 no "$2" -- mc bash "$wp/setting.sh" get 'Parallel QA'
+	is "base-trust: the sandbox reads trunk's lists, $1" 1 '' "sandbox: refused" -- mc env APP_DATA=postgres://db.invalid/app bash "$wp/sandbox-guard.sh" -- echo RAN
+	is "base-trust: QA waits as trunk says, $1" 3 "qa_start=wait: no review verdict at $mh yet" "$2" -- mc bash "$qa/qa-gate.sh" 1 "$mh" no
+	mc bash "$prep" 1 >"$s/out" 2>"$s/err"
+	if grep -qx main=trunk "$s/out" && grep -qx stop=none "$s/out" && grep -qx round_cap=1 "$s/out"; then ok "base-trust: review prep is on trunk, $1"; else bad "base-trust: review prep is on trunk, $1"; fi
+	mc git worktree prune
+}
+mc git symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null
+agree "origin/HEAD missing" -
+mc git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+agree "origin/HEAD stale" -
+mc git checkout -q trunk
+echo 'Base branch: development' >"$s/m/AGENTS.md"
+agree "the main checkout naming another base" "origin/trunk doesn't confirm"
+mc git add AGENTS.md
+mc git commit -qm confirm
+mc git push -q origin trunk
+is "base-trust: base-branch takes the base trunk names" 0 development - -- mc bash "$wp/base-branch.sh"
+is "base-trust: and so do the settings" 0 "development AGENTS.md" - -- mc bash "$wp/setting.sh" base
+mc git remote set-url origin "$s/gone.git"
+is "base-trust: no answer from origin is an error, not a guess" 9 '' "origin didn't name its default branch" -- mc bash "$wp/setting.sh" get 'Parallel QA'
+is "base-trust: for base-branch too" 9 '' "origin didn't name its default branch" -- mc bash "$wp/base-branch.sh"
+cp "$FX/keep.json" "$FX/pr.json"
+
+# symlink-round-cap: notes that are a link cap as the file would.
+lc() { # lc <name> <settings file> <round cap>: AGENTS.md links to docs/n.md, on main
+	land "$2"
+	(cd "$s/p" && bash "$prep" 1 main) >"$s/out" 2>"$s/err"
+	if grep -qx "round_cap=$3" "$s/out"; then ok "review-prep: $1"; else bad "review-prep: $1"; fi
+	git -C "$s/w" worktree prune
+}
+mkdir -p "$s/w/docs"
+echo 'Round cap: 1' >"$s/w/docs/n.md"
+ln -sf docs/n.md "$s/w/AGENTS.md"
+git -C "$s/w" add AGENTS.md docs
+lc "a linked AGENTS.md's lower cap beats the file's" 'Round cap: 4\n' 1
+lc "and holds with no cap in the file" 'Settings format: 1\n' 1
+echo 'Round cap: 4' >"$s/w/CLAUDE.md"
+git -C "$s/w" add CLAUDE.md
+lc "and beats CLAUDE.md's higher cap" 'Settings format: 1\n' 1
+echo 'Round cap: 5' >"$s/w/docs/n.md"
+git -C "$s/w" add docs
+lc "a linked AGENTS.md's higher cap never lifts the file's" 'Round cap: 3\n' 3
+ln -sf /nowhere/n.md "$s/w/AGENTS.md"
+git -C "$s/w" add AGENTS.md
+lc "a link out of the repo caps at 2" 'Round cap: 4\n' 2
+git -C "$s/w" rm -qrf AGENTS.md CLAUDE.md docs
+land ''
 
 # qa-gate.sh
 notes() { # notes <text>: the agent notes origin/main and the main checkout hold
