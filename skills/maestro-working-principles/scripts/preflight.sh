@@ -48,8 +48,7 @@ if [[ $rc == 0 ]]; then
 	warn_lines <<<"${found%"$base"}"
 	base=${base%% *}
 	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
-elif [[ $rc == 9 ]] && ! git remote get-url origin >/dev/null 2>&1 &&
-	in_use=$(bash "$scripts/resolve-base.sh" --settings 2>/dev/null) && [[ -z $in_use ]]; then
+elif [[ $rc == 9 && -z $(git remote) && ! -f $(git worktree list --porcelain | sed -n '1s/^worktree //p')/.maestro/project.conf ]]; then
 	base=main
 else
 	warn_lines <<<"$found"

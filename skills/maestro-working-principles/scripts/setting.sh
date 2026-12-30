@@ -72,17 +72,22 @@ elif [ -n "$file" ]; then
 	read_file "$file"
 else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	[ -n "$mainwt" ] || none
-	if [ -z "$base" ]; then
+	sandbox=''
+	if [ "$cmd" = lines ] && [[ $keys == *';Sandbox env;'* ]] && [ -z "$base" ]; then
+		sandbox=1
+		found=$(resolve_base --sandbox) || exit 9
+		base=${found%% *} tip=${found#* }
+	elif [ -z "$base" ]; then
+		[ -n "$mainwt" ] || none
 		found=$(resolve_base --settings) || exit 9
 		[ -n "$found" ] || none
 		base=${found%% *}
 	fi
-	tip=$(tip_of "$base")
+	[ -n "$sandbox" ] || tip=$(tip_of "$base")
 	src="origin/$base's $conf" rc=1
 	[ -z "$tip" ] || { at "$tip:" "$conf"; rc=$?; }
 	[ $rc != 2 ] || fail "can't read $src"
-	if [ $rc = 1 ] && on_base "$base" && [ -f "$mainwt/$conf" ]; then
+	if [ $rc = 1 ] && [ -z "$sandbox" ] && on_base "$base" && [ -f "$mainwt/$conf" ]; then
 		src="the main checkout's $conf"
 		read_file "$mainwt/$conf"
 		checkout=1

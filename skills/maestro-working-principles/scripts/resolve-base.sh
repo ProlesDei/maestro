@@ -152,11 +152,13 @@ learn_default() {
 	local answer
 	git remote get-url origin >/dev/null 2>&1 || return 1
 	answer=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null) || return 1
+	default_oid=$(printf '%s\n' "$answer" | awk '$2 == "HEAD" { print $1 }')
 	default=$(printf '%s\n' "$answer" | sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
 }
 # ask_default: default is the branch origin, else GitHub, names, or this fails.
 ask_default() {
 	if learn_default && valid_branch "$default"; then return 0; fi
+	default_oid=''
 	if command -v gh >/dev/null 2>&1; then
 		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null) &&
 			valid_branch "$default" && return 0
@@ -168,78 +170,110 @@ ask_default() {
 # and no settings file in sight. A failed fetch is an error; no answer from
 # origin is one only for the first kind.
 see_default() {
+	local current
 	git remote get-url origin >/dev/null 2>&1 || return 0
-	[ -z "$(tip_of "$default")" ] || return 0
-	case $(git config --get-all remote.origin.fetch) in
-	*'refs/heads/*:refs/remotes/origin/*'*) ! in_use || return 0 ;;
-	esac
+	current=$(tip_of "$default") || current=''
+	if [ -z "$current" ]; then
+		case $(git config --get-all remote.origin.fetch) in
+		*'refs/heads/*:refs/remotes/origin/*'*)
+			if in_use && ! on_base "$default"; then
+				base_fail "no origin/$default to read the base branch from; run git fetch origin $default:refs/remotes/origin/$default"
+			fi ;;
+		esac
+	elif [ "$current" = "$default_oid" ]; then
+		return 0
+	fi
+	fetch_tip "$default"
+	current=$(tip_of "$default") || base_fail "no origin/$default to read the base branch from"
+	[ -z "$default_oid" ] || [ "$default_oid" = "$current" ] || base_fail "origin/$default changed during fetch; retry"
+	default_oid=$current
+}
+
+fetch_tip() {
+	git symbolic-ref -q "refs/remotes/origin/$1" >/dev/null 2>&1 && base_fail "origin/$1 is a symbolic ref"
 	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no origin \
-		"+refs/heads/$default:refs/remotes/origin/$default" >/dev/null 2>&1 </dev/null
-	[ -n "$(tip_of "$default")" ] ||
-		base_fail "can't fetch origin/$default to read its settings; run git fetch origin $default:refs/remotes/origin/$default"
+		"+refs/heads/$1:refs/remotes/origin/$1" >/dev/null 2>&1 </dev/null ||
+		base_fail "can't fetch origin/$1 to read its settings; run git fetch origin $1:refs/remotes/origin/$1"
+}
+
+emit_base() {
+	local branch=$1 source=$2 suffix=${3-} oid=$default_oid
+	[ -z "$given" ] || [ "$given" = "$branch" ] ||
+		base_fail "$given isn't the project's base branch; $branch is"
+	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
+	if [ -n "$sandbox" ]; then
+		if [ "$branch" != "$default" ]; then
+			[ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
+				base_fail "no origin/$branch to read; run git fetch origin $branch:refs/remotes/origin/$branch"
+			fetch_tip "$branch"
+			oid=$(tip_of "$branch")
+		fi
+		[ -n "$oid" ] || base_fail "no origin/$branch to read"
+		echo "$branch $oid"
+	elif [ -z "$only" ]; then
+		echo "$branch $source$suffix"
+	elif [ -n "$suffix" ]; then
+		echo "$branch $source"
+	fi
 }
 
 # With a settings file in use, prints the base and returns 0; else returns 1.
 settings_base() {
-	local tip on trusted trusted_by hidden other other_by broken_at why
+	local tip=$default_oid trusted trusted_by hidden why
 	in_use || return 1
-	tip=$(tip_of "$default")
-	on=$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)
-	if [ -z "$tip" ] && [ "$on" != "$default" ]; then
-		base_fail "no origin/$default to read the base branch from; run git fetch origin $default:refs/remotes/origin/$default"
-	fi
+	[ -n "$tip" ] || base_fail "no origin/$default to read the base branch from"
 	declared "$tip:"
 	trusted=$base trusted_by=$by hidden=$broken
-	declared "$mainwt/"
-	other=$base other_by=$by broken_at=$broken
 	if [ -n "$trusted" ]; then
 		[ -n "$only" ] || [ -z "$hidden" ] ||
 			echo "base-branch: using $trusted from $trusted_by; origin/$default's $hidden has an error" >&2
 		[ -n "$only$given" ] || ! notes_base "$mainwt/" || [ "$base" = "$trusted" ] ||
 			echo "base-branch: using $trusted from $trusted_by; ${by##*/} says $base" >&2
 	elif [ -n "$hidden" ]; then
-		if [ "$given" != "$default" ]; then
+		if [ "$hidden" != "$conf" ] && ! has "$tip" && notes_base "$tip:"; then
+			by=$mainwt/${by##*:}
+			[ -n "$only" ] || valid_notes
+		elif [ "$given" != "$default" ]; then
 			[ "$hidden" != "$conf" ] || ! at "$tip:" "$conf" || file_base >/dev/null
 			base_fail "origin/$default's $hidden may hide its base branch"
 		fi
 		trusted=$default trusted_by=default
 	else
-		[ -n "$only$given" ] || ! notes_base "$mainwt/" || valid_notes
 		trusted=$default trusted_by=default
+		declared "$mainwt/"
 		why="origin/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to origin/$default's agent notes"
-		if [ -z "$other" ] && [ "$broken_at" = "$conf" ] && { [ "$on" != "$default" ] || ! has "$tip"; }; then
-			other='?'
+		if [ -z "$base" ] && [ "$broken" = "$conf" ] && { ! on_base "$default" || ! has "$tip"; }; then
+			base='?'
 			has "$tip" || why="the main checkout's $conf may hide its base branch"
 		fi
-		if [ "$other" = "$default" ]; then trusted_by=$other_by
-		elif [ -n "$other" ]; then
+		if [ -n "$base" ] && [ "$base" != "$default" ]; then
 			has "$tip" || base_fail "$why"
 			echo "base-branch: using origin/$default's $conf: $why" >&2
 			trusted_by=unconfirmed
 		fi
 	fi
-	[ -z "$given" ] || [ "$given" = "$trusted" ] ||
-		base_fail "$given isn't the project's base branch; $trusted is"
-	echo "$trusted $trusted_by$([ -n "$only" ] || echo " settings")"
+	emit_base "$trusted" "$trusted_by" ' settings'
 }
 
 resolve_base() {
-	local only='' given='' default='' mainwt top base='' by='' broken='' text=''
-	if [ "${1-}" = --settings ]; then only=1; else given=${1-}; fi
+	local only='' sandbox='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
+	case ${1-} in
+	--settings) only=1 ;;
+	--sandbox) sandbox=1 ;;
+	*) given=${1-} ;;
+	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-	if [ -n "$only" ] && ! git remote get-url origin >/dev/null 2>&1 && ! in_use; then return 0; fi
 	ask_default
 	see_default
 	! settings_base || return 0
 	[ -z "$only" ] || return 0
-	if [ -n "$given" ]; then echo "$given argument"; return 0; fi
-	if notes_base "$mainwt/" || notes_base "$top/"; then
+	if notes_base "$default_oid:"; then
+		by=$mainwt/${by##*:}
 		valid_notes
-		echo "$base ${by##*/}"
-		return 0
+	else
+		base=$default by=default
 	fi
-	echo "$default default"
+	emit_base "$base" "${by##*/}"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

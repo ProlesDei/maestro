@@ -87,6 +87,9 @@ Screenshots: at $head
 $rv" --file "$s/body.md"
 git push -q origin "$head:refs/heads/development" && git fetch -q origin
 echo 'Base branch: development' > AGENTS.md
+git worktree add -q "$s/base" main
+cp AGENTS.md "$s/base/"
+git -C "$s/base" add AGENTS.md && git -C "$s/base" commit -qm notes && git -C "$s/base" push -q origin main
 check "the notes' Base branch is the default base" 1 "^fail no line 'No visible UI change'" "Fix it.
 $rv" --file "$s/body.md"
 rm AGENTS.md

@@ -46,6 +46,7 @@ echo one >a.txt
 git add a.txt
 git commit -qm base
 git push -q origin main main:dev
+git clone -q "$s/origin.git" "$s/trusted"
 git worktree add -q -b maestro/x "$s/p"
 cd "$s/p" || exit 2
 mkdir -p docs db/migrations skills/x .github/workflows
@@ -99,12 +100,27 @@ same() { # same <name> <exit both must give> <script> <args>...
 		fail=1
 	fi
 }
+publish() {
+	if [ -n "$1" ]; then printf '%s\n' "$1" >"$s/trusted/AGENTS.md"; else rm -f "$s/trusted/AGENTS.md"; fi
+	git -C "$s/trusted" add -A
+	git -C "$s/trusted" diff --cached --quiet && return 0
+	git -C "$s/trusted" commit -qm notes && git -C "$s/trusted" push -q origin main &&
+		git fetch -q origin main:refs/remotes/origin/main || exit 2
+}
+publish_lists() {
+	publish "$(grep -E 'Round cap:' "$s/w/AGENTS.md" 2>/dev/null
+		grep -E 'Sandbox env:|Production data:' "$s/p/AGENTS.md")"
+}
 notes() { # notes <main checkout's AGENTS.md> [<this worktree's>]
+	local declaration
 	rm -f "$s/w/AGENTS.md" "$s/p/AGENTS.md"
 	# With a file, a base branch origin/main doesn't confirm is an error, so
 	# the run with no ref leaves that line out.
 	[ -z "$1" ] || printf '%b' "$1" | if [ -n "$ref" ]; then cat; else grep -v 'Base branch: `dev`'; fi >"$s/w/AGENTS.md"
 	[ -z "${2-}" ] || printf '%b' "$2" >"$s/p/AGENTS.md"
+	declaration=$(cat "$s/w/AGENTS.md" 2>/dev/null)
+	if [ -n "$ref" ] && [ -z "$declaration" ]; then declaration=$(grep 'Base branch:' "$s/p/AGENTS.md" 2>/dev/null); fi
+	publish "$declaration"
 }
 wp=maestro-working-principles/scripts qa=maestro-qa-lead/scripts prep=maestro-code-review/scripts/review-prep.sh
 lint=maestro-software-engineer/scripts/pr-body-lint.sh
@@ -145,6 +161,7 @@ same "prune-safe, notes" 0 $prune --dry-run
 same "merge-gate, notes name another base" 1 $qa/merge-gate.sh --dry-run 1
 same "qa-gate, notes" 0 $qa/qa-gate.sh 1 "$H" no
 same "review-prep, notes name another base" 0 $prep 1
+publish_lists
 same "review-prep, notes" 0 $prep 1 main
 same "review-prep --qa, notes" 0 $prep --qa 1 main
 same "sandbox-guard, an unset var" 1 $wp/sandbox-guard.sh -- echo RAN
@@ -160,6 +177,7 @@ words=$(cat "$old/$wp/sandbox-guard.sh" "$new/$wp/sandbox-guard.sh" | grep -oE '
 for w in $words; do with+=("$w=x"); done
 same "sandbox-guard, the command's variables" 0 $wp/sandbox-guard.sh -- sh -c 'env | grep "^[a-z][a-z_]*=" | sort'
 notes '' "Sandbox env: $(tr '\n' ' ' <<<"$words")\nProduction data: /srv/prod\n"
+publish_lists
 same "sandbox-guard, vars named like its own" 1 $wp/sandbox-guard.sh -- echo RAN
 with=()
 notes '' 'Sandbox env: APP_DATA\nProduction data: /srv/prod\n'
@@ -171,6 +189,7 @@ same "post-release, bad notes" 0 $qa/post-release.sh
 same "pr-body-lint, bad notes" 6 $lint --file "$s/body.md"
 same "qa-gate, notes say no" 3 $qa/qa-gate.sh 1 "$H" no
 same "review-prep, bad base" 2 $prep 1
+publish_lists
 same "review-prep, bad round cap" 1 $prep 1 main
 same "sandbox-guard, none" 0 $wp/sandbox-guard.sh -- echo RAN
 notes '' 'Base branch: dev\nRound cap: 9\nParallel QA: yes\n'
@@ -178,6 +197,7 @@ notes '' 'Base branch: dev\nRound cap: 9\nParallel QA: yes\n'
 [ -z "$ref" ] || same "base-branch, this worktree's notes" 0 $wp/base-branch.sh
 # With a file, only the base branch's notes start QA early.
 [ -z "$ref" ] || same "qa-gate, this worktree's notes" 0 $qa/qa-gate.sh 1 "$H" no
+publish ''
 same "review-prep, this worktree's notes" 0 $prep 1 main
 
 [ "$fail" = 0 ] && echo "ok: parity, $n cases${ref:+ against $(git -C "$repo" rev-parse "$ref")}"

@@ -130,9 +130,14 @@ git checkout -qb other-ticket other
 out=$(bash "$scripts/sync-main.sh" other)
 has 'result=up_to_date'
 echo 'Base branch: absent' > AGENTS.md
+git commit -qam absent
+git push -q origin HEAD:refs/heads/notes
+git -C "$tmp/origin" symbolic-ref HEAD refs/heads/notes
 run 0
 has 'git fetch origin absent'
 echo 'Base branch: bad..ref' > AGENTS.md
+git commit -qam invalid
+git push -q origin HEAD:refs/heads/notes
 run 0
 has 'invalid branch'
 echo 'ok: preflight base ancestry and sync-main refusal before merge'

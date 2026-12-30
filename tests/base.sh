@@ -430,8 +430,114 @@ stale_origin_head() {
 	r bash "$wp/resolve-base.sh"
 	t "GitHub names the new default" line "trunk unconfirmed settings"
 }
+base_matrix() {
+	local refs source remote note file pr want row=0 notes settings label
+	while read -r refs source remote note file pr want; do
+		row=$((row + 1))
+		label="$row $refs $source $remote $note $file $pr"
+		notes=$'Sandbox env: APP_DATA\nProduction data: /srv/trunk'
+		[ "$note" != self ] || notes=$'Base branch: trunk\n'"$notes"
+		[ "$note" != empty ] || notes=''
+		settings=''
+		[ "$file" = off ] || settings=trunk
+		repo "$notes" "$loose" $settings
+		pr_clone single
+		if [ "$remote" = main ] && [ "$note" = named ]; then
+			m checkout -qb new-default
+			printf 'Base branch: trunk\n%s\n' "$loose" >"$s/m/AGENTS.md"
+			save integration
+			m push -q origin new-default:main
+			m checkout -q main
+		elif [ "$remote" = main ]; then
+			git -C "$s/o.git" update-ref refs/heads/main "$(git -C "$s/o.git" rev-parse trunk)"
+		elif [ "$remote" = development ]; then
+			m checkout -qb development
+			echo 'Base branch: trunk' >"$s/m/AGENTS.md"
+			save integration
+			m push -q origin development
+			m checkout -q main
+		fi
+		git -C "$s/o.git" symbolic-ref HEAD "refs/heads/$remote"
+		case $refs in
+		absent) m update-ref -d refs/remotes/origin/main ;;
+		stale) m config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+			m symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main ;;
+		symbolic) m symbolic-ref refs/remotes/origin/trunk refs/remotes/origin/main ;;
+		misleading) m branch trunk HEAD
+			m update-ref refs/remotes/origin/trunk HEAD ;;
+		upstream) m remote rename origin upstream ;;
+		none) m remote remove origin ;;
+		esac
+		case $pr in
+		main) printf 'Base branch: main\n%s\n' "$loose" >"$s/m/AGENTS.md" ;;
+		settings) own main 9 ;;
+		absent) rm -f "$s/m/AGENTS.md" ;;
+		esac
+		export GH_SAYS='' ANSWERS=99
+		case $source in
+		git) GH_SAYS=main ;;
+		api | missing | bad) git -C "$s/o.git" config uploadpack.hideRefs HEAD
+			if [ "$source" = api ]; then GH_SAYS=$remote; elif [ "$source" = bad ]; then GH_SAYS=HEAD; fi ;;
+		fallback) ANSWERS=0 GH_SAYS=$remote ;;
+		down) ANSWERS=0 ;;
+		esac
+		r bash "$wp/resolve-base.sh"
+		if [ "$want" = refuse ]; then
+			t "$label refuses" eval '[ "$rc" = 9 ] && quiet'
+		else
+			t "$label picks $want" eval '[ "$rc" = 0 ] && [ "$(cut -d" " -f1 "$s/out")" = "$want" ]'
+		fi
+		if [ "$want" = trunk ]; then
+			r bash "$wp/resolve-base.sh" main
+			t "$label rejects a main argument" eval '[ "$rc" = 9 ] && quiet'
+		fi
+		rm -f "$s/ran"
+		r env APP_DATA=/srv/trunk/x bash "$wp/sandbox-guard.sh" -- touch "$s/ran"
+		case $want:$note in
+		refuse:*) t "$label refuses before running" eval '[ "$rc" = 9 ] && quiet && [ ! -e "$s/ran" ]' ;;
+		*:empty) t "$label cannot use PR permission" eval '[ "$rc" = 3 ] && [ ! -e "$s/ran" ]' ;;
+		*) t "$label blocks production" eval '[ "$rc" = 1 ] && [ ! -e "$s/ran" ]'
+			r env APP_DATA=/srv/test bash "$wp/sandbox-guard.sh" -- touch "$s/ran"
+			t "$label allows clean data" eval '[ "$rc" = 0 ] && [ -e "$s/ran" ]' ;;
+		esac
+	done <<'ROWS'
+upstream down trunk self off main refuse
+none down trunk self off main refuse
+absent git trunk self off main trunk
+stale git trunk plain off main trunk
+misleading git trunk self off main trunk
+absent git trunk empty off main trunk
+stale git trunk self on main trunk
+misleading git trunk plain on main trunk
+absent git trunk self on absent trunk
+misleading git trunk self on settings trunk
+stale git development named off main trunk
+absent git development named on main trunk
+stale git main plain off absent main
+misleading git main plain on main main
+stale missing trunk self off main refuse
+misleading missing trunk plain on main refuse
+absent missing trunk plain off absent refuse
+misleading bad trunk self on main refuse
+stale down trunk plain off main refuse
+absent down main plain on settings refuse
+absent api trunk self off main trunk
+stale api trunk plain on main trunk
+misleading api trunk self off main trunk
+misleading fallback trunk plain on main trunk
+absent fallback main plain off main main
+stale api development named off main trunk
+absent git main named off main trunk
+stale api main named off main trunk
+misleading git main named on main trunk
+symbolic git trunk plain off main refuse
+absent git trunk plain off absent trunk
+upstream down trunk self on settings refuse
+ROWS
+	[ "$fail" != 0 ] || echo "ok: base matrix, $row rows"
+}
 single_branch_clone_no_settings() {
-	repo '' 'Base branch: development'
+	repo 'Base branch: development' 'Base branch: development'
 	pr_clone single
 	r bash "$wp/resolve-base.sh"
 	t "with no settings anywhere the notes count as before" line "development AGENTS.md"
@@ -467,7 +573,7 @@ head_is_no_branch() {
 	done
 }
 head_is_no_branch_without_settings() {
-	repo '' 'Base branch: HEAD'
+	repo 'Base branch: HEAD' 'Base branch: HEAD'
 	refused "declares an invalid branch: HEAD"
 }
 
@@ -530,7 +636,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
-	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
+	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

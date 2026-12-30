@@ -151,8 +151,9 @@ for f in AGENTS.md .maestro/project.conf; do
 	echo 'Base branch: dev' >"$s/w/$f"
 	git -C "$s/w" add "$f"
 	git -C "$s/w" commit -qm base
-	git -C "$s/w" update-ref refs/remotes/origin/main tmp
+	git -C "$s/w" push -q origin tmp:main
 	is "origin/main's $f names the base" 0 7 - -- st get 'Round cap'
+	git -C "$s/origin.git" update-ref refs/heads/main "$(git -C "$s/w" rev-parse refs/keep)"
 done
 git -C "$s/w" checkout -q dev
 git -C "$s/w" update-ref refs/remotes/origin/main refs/keep
@@ -423,7 +424,7 @@ sg "the file's none alone runs" '' "$nones" 0 "sandbox: ok none"
 sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
 sg "a newer format refuses with 9" "$nones" 'Settings format: 2\n' 9 "sandbox: refused"
-sg "an unrelated typo still runs" "$nones" 'Colour: red\n' 0 "sandbox: ok none"
+sg "an unrelated typo still runs" "$nones" "Colour: red\n$nones" 0 "sandbox: ok none"
 for half in 'Production data: none\n' 'Production data: /srv/decoy\n' 'Sandbox env: APP_DATA\nProduction data: none\n' ''; do
 	sg "a checkout can't supply the missing Production data (${half:-no notes})" "$half" 'Sandbox env: APP_DATA\n' 3 "sandbox: undeclared"
 done

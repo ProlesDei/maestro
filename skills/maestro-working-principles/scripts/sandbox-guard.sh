@@ -91,7 +91,6 @@ from_settings() {
 set -f
 declared=
 for v in $(field 'Sandbox env'); do
-	declared=1
 	[ "$v" = none ] && continue
 	valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
 	vars+=("$v")
@@ -101,7 +100,7 @@ for p in $(field 'Production data'); do prod+=("$p"); done
 from_settings
 set +f
 
-if [ -z "$declared" ] && [ ${#vars[@]} = 0 ]; then
+if [ -z "$declared" ]; then
 	say "no 'Sandbox env:' line in ${notes:-the agent notes (none found)}"
 	say undeclared
 	exit 3
