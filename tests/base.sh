@@ -242,14 +242,14 @@ trunk_never_fetched() {
 	refused_settings
 }
 
-# A PR that adds a settings file switches nobody else to these rules, and a
-# worktree's notes can't make its own branch the base.
+# A settings file on any fetched branch means only the default branch names
+# the base: not the main checkout, nor a worktree's notes.
 only_the_pr_has_settings() {
 	repo '' '' main
 	m checkout -q trunk
 	echo 'Base branch: development' >"$s/m/AGENTS.md"
 	r bash "$wp/resolve-base.sh"
-	t "the main checkout's notes still count" line "development AGENTS.md"
+	t "the main checkout's notes need trunk to confirm them" eval '[ "$rc" = 9 ] && quiet && err "origin/trunk doesn'\''t confirm"'
 	rm "$s/m/AGENTS.md"
 	m worktree add -q "$s/p" main
 	echo 'Base branch: main' >"$s/p/AGENTS.md"
@@ -293,6 +293,54 @@ base_has_no_notes_and_no_settings() {
 	repo 'Base branch: development' "$loose" trunk
 	targets development
 	notes_hold 2
+}
+
+# Settings on development alone: no gap in what trunk says or in what was
+# fetched lets the PR's notes name the base.
+unseen() { # unseen <unfetched branch> <why> <command>...: refuses, reading nothing of the PR
+	local ref=refs/remotes/origin/$1 why=$2
+	shift 2
+	m update-ref -d "$ref"
+	r "$@"
+	t "$(basename "$2") ${3-} ${4-} refuses" no_base "$why"
+}
+trunk_unfetched_settings_on_development() {
+	local why='git fetch origin trunk:refs/remotes/origin/trunk' notes
+	for notes in "$loose" $'Base branch: main\n'"$loose"; do
+		repo '' "$notes" development
+		targets main
+		unseen trunk "$why" bash "$wp/resolve-base.sh"
+		unseen trunk "$why" bash "$wp/base-branch.sh"
+		unseen trunk "$why" bash "$prep" 1
+		unseen trunk "$why" bash "$prep" --qa 1
+		unseen trunk "$why" bash "$prep" 1 main
+		unseen trunk "$why" bash "$qa/merge-gate.sh" --dry-run 1
+		unseen trunk "$why" bash "$sk/maestro-software-engineer/scripts/pr-body-lint.sh" --file "$s/body.md"
+		refused_settings
+		r bash "$qa/post-release.sh"
+		t "post-release never asks the PR's URL" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ]'
+		r bash "$wp/preflight.sh"
+		t "preflight warns and names no base" only_warns "$why"
+	done
+}
+trunk_silent_settings_on_development() {
+	repo '' "$loose" development
+	agree trunk default 2
+	targets trunk
+	notes_hold 2
+	repo '' $'Base branch: main\n'"$loose" development
+	refused "origin/trunk doesn't confirm"
+	refused_settings
+}
+development_unfetched_settings_on_the_pr() {
+	repo 'Base branch: development' $'Base branch: main\n'"$loose" development main
+	targets development
+	m update-ref -d refs/remotes/origin/development
+	r bash "$wp/resolve-base.sh"
+	t "the resolver holds what trunk names" line "development AGENTS.md settings"
+	refused_settings
+	r bash "$prep" 1
+	t "review-prep fetches development and reads its round cap" line round_cap=3
 }
 
 # HEAD names no branch: a stale origin/HEAD would answer for it.
@@ -372,7 +420,8 @@ one_place() {
 cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
 	unconfirmed_and_no_settings_on_trunk invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
-	base_has_notes_and_no_settings base_has_no_notes_and_no_settings head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
+	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
+	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

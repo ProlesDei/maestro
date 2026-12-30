@@ -14,8 +14,8 @@
 #
 # Trust order. A branch never counts for its name, or because a PR targets
 # it: main may be a PR's own branch.
-#   With a settings file in use, on the default branch, in the main checkout or
-#   on any branch the rules below would pick:
+#   With a settings file in use, in the main checkout or on any fetched branch,
+#   since only the default branch can say which of them is the base:
 #     1. The remote says which branch is its default: git ls-remote, else
 #        GitHub through gh. origin/HEAD may be missing or stale: never read.
 #     2. origin/<default>'s settings file, else its AGENTS.md, else its
@@ -132,8 +132,8 @@ valid_notes() {
 }
 # has <commit>: it holds a settings file.
 has() { [ -n "$1" ] && git rev-parse -q --verify "$1:$conf" >/dev/null 2>&1; }
-# maybe_in_use: the main checkout, or some fetched branch, has a settings file.
-maybe_in_use() {
+# in_use: the main checkout, or some fetched branch, has a settings file.
+in_use() {
 	local tree
 	[ -n "$mainwt" ] || return 1
 	[ ! -f "$mainwt/$conf" ] || return 0
@@ -141,17 +141,6 @@ maybe_in_use() {
 		! git rev-parse -q --verify "$tree:${conf##*/}" >/dev/null 2>&1 || return 0
 	done <<<"$(git for-each-ref --format="%(objectname):${conf%/*}" refs/remotes/origin 2>/dev/null |
 		git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "tree" && !seen[$1]++ { print $1 }')"
-	return 1
-}
-# in_use: the default branch, the main checkout, or a branch anyone here takes
-# as the base has a settings file. A PR's branch that adds one is no reason.
-in_use() {
-	local b
-	! has "$tip" && [ ! -f "$mainwt/$conf" ] || return 0
-	! notes_base "$top/" || ! valid_branch "$base" || ! has "$(tip_of "$base")" || return 0
-	for b in "$trusted" "$other" "$given"; do
-		[ -z "$b" ] || ! has "$(tip_of "$b")" || return 0
-	done
 	return 1
 }
 # ask_default: default is the branch the remote names, or this fails.
@@ -171,18 +160,17 @@ ask_default() {
 # With a settings file in use, prints the base and returns 0; else returns 1.
 settings_base() {
 	local tip on trusted trusted_by hidden other other_by broken_at why
-	maybe_in_use || return 1
+	in_use || return 1
 	ask_default
 	tip=$(tip_of "$default")
-	declared "$tip:"
-	trusted=$base trusted_by=$by hidden=$broken
-	declared "$mainwt/"
-	other=$base other_by=$by broken_at=$broken
-	in_use || return 1
 	on=$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)
 	if [ -z "$tip" ] && [ "$on" != "$default" ]; then
 		base_fail "no origin/$default to read the base branch from; run git fetch origin $default:refs/remotes/origin/$default"
 	fi
+	declared "$tip:"
+	trusted=$base trusted_by=$by hidden=$broken
+	declared "$mainwt/"
+	other=$base other_by=$by broken_at=$broken
 	if [ -n "$trusted" ]; then
 		[ -n "$only" ] || [ -z "$hidden" ] ||
 			echo "base-branch: using $trusted from $trusted_by; origin/$default's $hidden has an error" >&2

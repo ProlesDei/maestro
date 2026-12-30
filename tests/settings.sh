@@ -424,6 +424,17 @@ sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
 sg "a newer format refuses with 9" "$nones" 'Settings format: 2\n' 9 "sandbox: refused"
 sg "an unrelated typo still runs" "$nones" 'Colour: red\n' 0 "sandbox: ok none"
+for half in 'Production data: none\n' 'Production data: /srv/decoy\n' 'Sandbox env: APP_DATA\nProduction data: none\n' ''; do
+	sg "a checkout can't supply the missing Production data (${half:-no notes})" "$half" 'Sandbox env: APP_DATA\n' 3 "sandbox: undeclared"
+done
+sg "nor say none for the missing Sandbox env" 'Sandbox env: none\n' "Production data: $prod\n" 3 "sandbox: undeclared"
+sg "but a var it names is checked and runs clean" 'Sandbox env: APP_DATA\n' "Production data: $prod\n" 0 "sandbox: ok APP_DATA" postgres://localhost/test
+sg "and the file's own none completes it" 'Production data: /srv/x\n' 'Sandbox env: APP_DATA\nProduction data: none\n' 0 "sandbox: ok APP_DATA"
+printf 'Sandbox env: APP_DATA\n' >"$s/w/AGENTS.md"
+git -C "$s/w" add AGENTS.md
+sg "a checkout can't complete the base's notes either" 'Production data: none\n' 'Round cap: 2\n' 3 "sandbox: undeclared"
+sg "the settings file can" 'Production data: none\n' 'Production data: /srv/x\n' 0 "sandbox: ok APP_DATA"
+git -C "$s/w" rm -qf AGENTS.md
 rm -f "$s/w/AGENTS.md"
 for file in "$nones" 'Round cap: 2\n'; do
 	printf '%b' "$lists" >"$s/w/AGENTS.md"

@@ -9,7 +9,10 @@
 #   Sandbox env: DATA_DIR DATABASE_URL UPLOAD_BUCKET     (or: Sandbox env: none)
 #   Production data: /srv/app/data postgres://db.internal/app s3://app-uploads
 # With a settings file, the lines in the base branch's agent notes count too.
-# Entries from every place add up, so none in one never clears another's.
+# Entries from every place add up, so none in one never clears another's. When
+# the file and those notes hold only one of the two lines, this checkout's
+# can't complete it to let a run through: a Production data line is missing
+# until they hold one, and a Sandbox env line until some VAR is named.
 # Every VAR that line or the arguments name must be set, non-empty and clear of
 # each Production data entry: a value may not hold an entry as a whole token,
 # nor name its host and, when the entry has one, its database or bucket path
@@ -64,22 +67,27 @@ field() {
 # Local names only: a global here would replace the caller's variable of
 # that name, which may be one to check and which the command inherits.
 from_settings() {
-	local found v p none=''
+	local found v p none='' env='' names='' data='' entries=''
 	found=$(bash "$(dirname "$0")/setting.sh" lines 'Sandbox env' 'Production data') || {
 		say refused
 		exit 9
 	}
 	for v in $(printf '%s\n' "$found" | lines 'Sandbox env'); do
-		declared=1
+		declared=1 env=1
+		[ "$v" = none ] || names=1
 		case " none ${vars[*]-} " in *" $v "*) continue ;; esac
 		valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
 		vars+=("$v")
 	done
 	for p in $(printf '%s\n' "$found" | lines 'Production data'); do
+		data=1
 		if [ "$p" = none ]; then none=1; continue; fi
+		entries=1
 		case " ${prod[*]-} " in *" $p "*) ;; *) prod+=("$p") ;; esac
 	done
 	[ -z "$none" ] || [ ${#prod[@]} -gt 0 ] || prod=(none)
+	if [ -n "$names" ] && [ -z "$data" ]; then declared='Production data'
+	elif [ -n "$entries" ] && [ -z "$env" ]; then declared='Sandbox env'; fi
 }
 
 set -f
@@ -190,6 +198,11 @@ done
 if [ -n "$bad" ]; then
 	say refused
 	exit 1
+fi
+if [ "$declared" = 'Production data' ] || { [ "$declared" = 'Sandbox env' ] && [ ${#vars[@]} = 0 ]; }; then
+	say "no '$declared:' line in .maestro/project.conf or the base branch's agent notes"
+	say undeclared
+	exit 3
 fi
 if [ ${#vars[@]} = 0 ]; then say "ok none"; else say "ok ${vars[*]}"; fi
 [ -z "$run" ] || exec "$@"
