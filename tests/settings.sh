@@ -76,7 +76,7 @@ is "an unrelated typo still fails the check" 9 '' "line 2: unknown key: Colour" 
 file 'Production dta: postgres://u:hunter2@db.invalid/app\nProduction data postgres://u:hunter2@db.invalid/app\n'
 check >"$s/out" 2>"$s/err"
 if [ $? = 9 ] && ! grep -q hunter2 "$s/err"; then ok "an error never prints a value"; else bad "an error never prints a value"; fi
-file 'Tests per change: required\nSettings format: 2\nRound cap: lots\n'
+file 'Tests per change: required\nSettings format: 3\nRound cap: lots\n'
 is "a newer format says to update Maestro" 9 '' "update Maestro" -- check
 if [ "$(wc -l <"$s/err")" -eq 1 ] && ! grep -q 'unknown key\|bad value' "$s/err"; then ok "a newer format's keys are no typos"; else bad "a newer format's keys are no typos"; fi
 is "a newer format gives no value" 9 '' "update Maestro" -- get 'Round cap'
@@ -216,7 +216,7 @@ if ! grep -q setting "$s/out"; then ok "preflight: no settings line for a good f
 land 'Rond cap: 3\nColour: red\n'
 pf "a typo on the base branch warns and stops no session" "warning: setting: origin/main's .maestro/project.conf: line 1: unknown key: Rond cap"
 pf "each error gets its own line" "warning: setting: origin/main's .maestro/project.conf: line 2: unknown key: Colour"
-land 'Settings format: 2\nColour: red\n'
+land 'Settings format: 3\nColour: red\n'
 pf "a newer format warns to update Maestro" "update Maestro"
 
 # review-prep.sh: the round cap and the file's class.
@@ -243,7 +243,7 @@ rp "the notes' lower cap wins and says so" 'Round cap: 3' 'Round cap: 5\n' 3 "th
 rp "the file's lower cap wins and says so" 'Round cap: 5' 'Round cap: 3\n' 3 "the lower wins"
 rp "a typo never loosens the cap" 'Round cap: 5' 'Round cpa: 1\n' 2 "line 1: unknown key: Round cpa"
 rp "an unrelated typo leaves the notes' cap" 'Round cap: 5' 'Colour: red\n' 5 "unknown key: Colour"
-rp "a newer format says to update" '' 'Settings format: 2\nRound cap: 5\n' 2 "update Maestro"
+rp "a newer format says to update" '' 'Settings format: 3\nRound cap: 5\n' 2 "update Maestro"
 files=$(sed -n 's/^C=//p' "$s/out")/files.txt
 if grep -q $'\.maestro/project.conf\tagent-text$' "$files" && ! grep -qx tier2_paths=0 "$s/out"; then
 	ok "review-prep: .maestro/project.conf is agent-text"
@@ -423,7 +423,7 @@ sg "a clean value passes both lists" "$lists" 'Sandbox env: APP_DATA\nProduction
 sg "the file's none alone runs" '' "$nones" 0 "sandbox: ok none"
 sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
-sg "a newer format refuses with 9" "$nones" 'Settings format: 2\n' 9 "sandbox: refused"
+sg "a newer format refuses with 9" "$nones" 'Settings format: 3\n' 9 "sandbox: refused"
 sg "an unrelated typo still runs" "$nones" "Colour: red\n$nones" 0 "sandbox: ok none"
 for half in 'Production data: none\n' 'Production data: /srv/decoy\n' 'Sandbox env: APP_DATA\nProduction data: none\n' ''; do
 	sg "a checkout can't supply the missing Production data (${half:-no notes})" "$half" 'Sandbox env: APP_DATA\n' 3 "sandbox: undeclared"
