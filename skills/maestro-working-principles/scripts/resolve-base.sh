@@ -149,35 +149,30 @@ in_use() {
 # learn_default: default is the branch origin names, or empty: then 1 when it
 # didn't answer, 0 when it names none.
 learn_default() {
-	local answer='' rc=0
-	[ -z "$default" ] || return 0
-	if git remote get-url origin >/dev/null 2>&1; then
-		answer=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null) || rc=1
-		default=$(printf '%s\n' "$answer" | sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
-	fi
-	[ -n "$default" ] || return $rc
+	local answer
+	git remote get-url origin >/dev/null 2>&1 || return 1
+	answer=$(GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null </dev/null) || return 1
+	default=$(printf '%s\n' "$answer" | sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p')
 }
 # ask_default: default is the branch origin, else GitHub, names, or this fails.
 ask_default() {
-	learn_default
-	if [ -z "$default" ] && command -v gh >/dev/null 2>&1; then
-		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null)
+	if learn_default && valid_branch "$default"; then return 0; fi
+	if command -v gh >/dev/null 2>&1; then
+		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null) &&
+			valid_branch "$default" && return 0
 	fi
-	[ -n "$default" ] && valid_branch "$default" ||
-		base_fail "can't tell the base branch: origin didn't name its default branch"
+	base_fail "can't tell the base branch: origin didn't name its default branch"
 }
 # see_default: fetch the default branch where this clone may lack it: one set to
 # fetch only some branches, or one with no origin/HEAD, which a full clone has,
 # and no settings file in sight. A failed fetch is an error; no answer from
 # origin is one only for the first kind.
 see_default() {
-	[ -n "$mainwt" ] && git remote get-url origin >/dev/null 2>&1 || return 0
-	case $(git config --get-all remote.origin.fetch) in
-	*'refs/heads/*:refs/remotes/origin/*'*)
-		! git rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' >/dev/null 2>&1 && ! in_use || return 0 ;;
-	esac
-	ask_default
+	git remote get-url origin >/dev/null 2>&1 || return 0
 	[ -z "$(tip_of "$default")" ] || return 0
+	case $(git config --get-all remote.origin.fetch) in
+	*'refs/heads/*:refs/remotes/origin/*'*) ! in_use || return 0 ;;
+	esac
 	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no origin \
 		"+refs/heads/$default:refs/remotes/origin/$default" >/dev/null 2>&1 </dev/null
 	[ -n "$(tip_of "$default")" ] ||
@@ -188,7 +183,6 @@ see_default() {
 settings_base() {
 	local tip on trusted trusted_by hidden other other_by broken_at why
 	in_use || return 1
-	ask_default
 	tip=$(tip_of "$default")
 	on=$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)
 	if [ -z "$tip" ] && [ "$on" != "$default" ]; then
@@ -234,6 +228,8 @@ resolve_base() {
 	if [ "${1-}" = --settings ]; then only=1; else given=${1-}; fi
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+	if [ -n "$only" ] && ! git remote get-url origin >/dev/null 2>&1 && ! in_use; then return 0; fi
+	ask_default
 	see_default
 	! settings_base || return 0
 	[ -z "$only" ] || return 0
@@ -243,7 +239,6 @@ resolve_base() {
 		echo "$base ${by##*/}"
 		return 0
 	fi
-	ask_default
 	echo "$default default"
 }
 

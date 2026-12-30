@@ -409,6 +409,27 @@ single_branch_clone_hidden_head() {
 		refused_settings
 	done
 }
+stale_origin_head() {
+	repo '' $'Base branch: main\n'"$loose" trunk
+	git -C "$s/o.git" symbolic-ref HEAD refs/heads/main
+	pr_clone fetched
+	m remote set-head origin -a >/dev/null
+	git -C "$s/o.git" symbolic-ref HEAD refs/heads/trunk
+	git -C "$s/o.git" config uploadpack.hideRefs HEAD
+	t "origin/HEAD still points to the PR" [ "$(m symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main ]
+	t "only main was fetched" [ "$(m for-each-ref --format='%(refname)' refs/remotes/origin | grep -v '/HEAD$')" = refs/remotes/origin/main ]
+	r git ls-remote --symref origin HEAD
+	t "origin hides its new default" eval '[ "$rc" = 0 ] && quiet'
+	r bash "$wp/resolve-base.sh"
+	t "the resolver refuses stale origin/HEAD" no_base "$nobase"
+	r bash "$wp/resolve-base.sh" main
+	t "an argument cannot replace the default" no_base "$nobase"
+	r bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "sandbox-guard refuses stale origin/HEAD" eval '[ "$rc" = 9 ] && no_base "$nobase"'
+	export GH_SAYS=trunk
+	r bash "$wp/resolve-base.sh"
+	t "GitHub names the new default" line "trunk unconfirmed settings"
+}
 single_branch_clone_no_settings() {
 	repo '' 'Base branch: development'
 	pr_clone single
@@ -508,7 +529,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	unconfirmed_and_no_settings_on_trunk invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
-	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head single_branch_clone_no_settings
+	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
 	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
