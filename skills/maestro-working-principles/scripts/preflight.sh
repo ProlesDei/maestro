@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -u
 warn() { printf 'warning: %s\n' "$*"; }
+warn_lines() { while IFS= read -r line; do [[ -z $line ]] || warn "$line"; done; }
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 if [[ $(<"$scripts/workflow") != default ]]; then exec bash "$scripts/workflow.sh" check; fi
 export GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
@@ -40,8 +41,17 @@ else
 	warn "$forge"
 fi
 
-if base=$(bash "$scripts/base-branch.sh" 2>&1); then
-	base=${base:-main}
+found=$(bash "$scripts/resolve-base.sh" 2>&1)
+rc=$? base=''
+if [[ $rc == 0 ]]; then
+	base=${found##*$'\n'}
+	warn_lines <<<"${found%"$base"}"
+	base=${base%% *}
+	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
+else
+	warn_lines <<<"$found"
+fi
+if [[ -n $base ]]; then
 	printf 'base=%s\n' "$base"
 	printf -v quoted %q "$base"
 	if ! sha=$(git rev-parse --verify -q "refs/remotes/origin/$base^{commit}" ||
@@ -52,8 +62,6 @@ if base=$(bash "$scripts/base-branch.sh" 2>&1); then
 	elif ! git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
 		warn "HEAD lacks the latest $base. On a ticket branch run sync-main.sh $quoted."
 	fi
-else
-	warn "$base"
 fi
 
 if ! command -v playwright-cli >/dev/null 2>&1; then

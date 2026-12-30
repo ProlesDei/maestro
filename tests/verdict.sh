@@ -10,7 +10,7 @@ fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; sed 's/^/     /' "$s/out" "$s/err"; fail=1; }
 
-mkdir "$s/bin" "$s/t" && git init -q "$s/t"
+mkdir "$s/bin" "$s/t" && git init -q -b main "$s/t"
 cat >"$s/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 d=$FAKE_GH jqf=. args=()
@@ -126,6 +126,8 @@ if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >
 else bad "post: no stats warning outside a git repo"; fi
 
 want="gh pr merge 7 --merge --delete-branch --match-head-commit $H"
+git -C "$s/t" -c user.name=test -c user.email=test commit -qm base --allow-empty
+git -C "$s/t" remote add origin .
 pr "$H" && say MEMBER x "$go" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ] && ! merged; then
 	ok "gate: dry run prints the merge command"
@@ -163,10 +165,12 @@ refuse "another base" "$H" false dev -- "$go" "$pass"
 pr "$H" && say OWNER x "Kickback: 1 blockers at $H2" && say OWNER x "Escalation: review at $H2: round cap" && say OWNER x "$rr" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: a Rereview: pass at the head stands for review's GO"; else bad "gate: Rereview: pass at the head"; fi
 echo 'Base branch: dev' >"$s/t/AGENTS.md"
+git -C "$s/t" add AGENTS.md && git -C "$s/t" -c user.name=test -c user.email=test commit -qm notes
 pr "$H" false dev && say MEMBER x "$go" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: takes the base the notes declare"; else bad "gate: notes' base"; fi
 refuse "main when the notes declare another base" "$H" false main -- "$go" "$pass"
 rm "$s/t/AGENTS.md"
+git -C "$s/t" -c user.name=test -c user.email=test commit -qam "remove notes"
 pr "$H" && say OWNER x "$go"
 if run bash "$gate" --spec 7; [ $? = 1 ] && ! merged; then ok "gate: refuses --spec without a tier 0 GO"; else bad "gate: --spec tier 1"; fi
 gate_action review "spec without a tier 0 GO"

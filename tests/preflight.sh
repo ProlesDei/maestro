@@ -26,6 +26,9 @@ git init -q repo
 cd repo
 git checkout -qb main
 git commit -qm root --allow-empty
+git init -q --bare -b main "$tmp/origin"
+git remote add origin "$tmp/origin"
+git push -q origin main
 run 0
 has "gh isn't installed"
 has 'base=main'
@@ -89,8 +92,6 @@ git branch dev
 git commit -qm main-only --allow-empty
 git checkout -qb ticket
 git commit -qm ticket --allow-empty
-git init -q --bare "$tmp/origin"
-git remote add origin "$tmp/origin"
 git push -q origin main dev
 git update-ref -d refs/remotes/origin/main
 before=$(git rev-parse HEAD)
@@ -130,9 +131,14 @@ git checkout -qb other-ticket other
 out=$(bash "$scripts/sync-main.sh" other)
 has 'result=up_to_date'
 echo 'Base branch: absent' > AGENTS.md
+git commit -qam absent
+git push -q origin HEAD:refs/heads/notes
+git -C "$tmp/origin" symbolic-ref HEAD refs/heads/notes
 run 0
 has 'git fetch origin absent'
 echo 'Base branch: bad..ref' > AGENTS.md
+git commit -qam invalid
+git push -q origin HEAD:refs/heads/notes
 run 0
 has 'invalid branch'
 echo 'ok: preflight base ancestry and sync-main refusal before merge'

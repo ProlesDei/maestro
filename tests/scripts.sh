@@ -143,6 +143,7 @@ esac
 EOF
 chmod +x "$s/bin/gh"
 git init -q --bare "$s/origin.git"
+git -C "$s/origin.git" symbolic-ref HEAD refs/heads/main
 git clone -q "$s/origin.git" "$s/w" 2>/dev/null
 (cd "$s/w" && git checkout -q -b main && echo one >a.txt && git add a.txt && git commit -qm base && git push -q origin main &&
 	git checkout -q -b maestro/x && echo two >>a.txt && git commit -qam change && git push -q origin maestro/x)
@@ -281,12 +282,20 @@ else bad "review-prep: pre-check skips forks without a merge result"; fi
 jq '.headRefName = "maestro/x" | .isCrossRepository = false | .baseRefName = "development"' "$s/fx/pr.json" >"$s/fx/pr.tmp" && mv "$s/fx/pr.tmp" "$s/fx/pr.json"
 echo '[]' >"$s/fx/comments.json"
 printf '# Notes\n\n- Base branch: `development`\n' >"$s/w/AGENTS.md"
+git -C "$s/w" worktree add -q "$s/base" main
+publish_notes() {
+	rm -f "$s/base/AGENTS.md" "$s/base/CLAUDE.md"
+	[ -z "${1-}" ] || cp "$s/w/$1" "$s/base/"
+	git -C "$s/base" add -A && git -C "$s/base" commit -qm notes && git -C "$s/base" push -q origin main
+}
+publish_notes AGENTS.md
 (cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1) >"$s/out" 2>"$s/err"
 if grep -qx 'stop=none' "$s/out" && grep -qx 'main=development' "$s/out" && grep -qx 'base=development' "$s/out"; then
 	ok "review-prep: a Base branch: line in the notes makes development main"
 else bad "review-prep: a Base branch: line in the notes makes development main"; fi
 git -C "$s/w" worktree prune
 rm "$s/w/AGENTS.md"
+publish_notes
 (cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1) >"$s/out" 2>"$s/err"
 if grep -q "^stop=base development isn't main; .*\"Base branch: development\"" "$s/out"; then
 	ok "review-prep: with no Base branch: line, the base stop says how to declare it"
@@ -294,9 +303,12 @@ else bad "review-prep: with no Base branch: line, the base stop says how to decl
 (cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1 main) >"$s/out" 2>"$s/err"
 if grep -qx "stop=base development isn't main" "$s/out"; then ok "review-prep: a base given as an argument stops with no hint"; else bad "review-prep: a base given as an argument stops with no hint"; fi
 echo 'Base branch: bad..name' >"$s/w/CLAUDE.md"
+publish_notes CLAUDE.md
 (cd "$s/w" && PATH=$s/bin:$PATH FX=$s/fx bash "$prep" 1) >"$s/out" 2>"$s/err"
 if [ $? = 2 ] && grep -q 'invalid branch' "$s/err"; then ok "review-prep: an invalid Base branch: line exits 2"; else bad "review-prep: an invalid Base branch: line exits 2"; fi
 rm "$s/w/CLAUDE.md"
+publish_notes
+git -C "$s/w" worktree remove "$s/base"
 
 # maestro_version: main's .maestro/VERSION, with a warning, never a stop,
 # when the install the script runs from names another.
@@ -476,7 +488,10 @@ if [ $? = 1 ] && grep -q 'no file' "$s/err"; then ok "stats-summary: exit 1 with
 # sandbox-guard.sh: a run reaches no declared production data.
 sg=$repo/skills/maestro-working-principles/scripts/sandbox-guard.sh
 git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/plink"
+git -C "$s/sg" remote add origin .
+save_lists() { git -C "$s/sg" add -A && git -C "$s/sg" commit -qm lists; }
 printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
+save_lists
 sgr() { (cd "$s/sg/sub" && env "$@") >"$s/out" 2>"$s/err"; }
 unset APP_DATA DB_URL DATA_DIR
 tmpd=$(mktemp -d)
@@ -503,12 +518,15 @@ if [ $? = 7 ] && grep -qx RAN "$s/out" && grep -qx 'sandbox: ok APP_DATA DB_URL'
 	ok "sandbox-guard: runs the command on a temp dir and passes its exit code"
 else bad "sandbox-guard: runs the command on a temp dir and passes its exit code"; fi
 rm "$s/sg/AGENTS.md"
+save_lists
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 3 ] && ! grep -q RAN "$s/out" && last "sandbox: undeclared"; then ok "sandbox-guard: undeclared notes run nothing"; else bad "sandbox-guard: undeclared notes run nothing"; fi
 echo 'Sandbox env: DATA_DIR' >"$s/sg/CLAUDE.md"
+save_lists
 sgr DATA_DIR="$tmpd" bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 3 ] && last "sandbox: undeclared"; then ok "sandbox-guard: vars with no Production data line are undeclared"; else bad "sandbox-guard: vars with no Production data line are undeclared"; fi
 echo 'Sandbox env: none' >"$s/sg/CLAUDE.md"
+save_lists
 sgr bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok none"; then ok "sandbox-guard: Sandbox env: none runs"; else bad "sandbox-guard: Sandbox env: none runs"; fi
 sgr bash "$sg" --
@@ -531,6 +549,7 @@ esac
 EOF
 chmod +x "$s/qbin/gh"
 git init -q "$s/q" && git -C "$s/q" commit -q --allow-empty -m init
+git -C "$s/q" remote add origin .
 qh=1111111111111111111111111111111111111111 qo=2222222222222222222222222222222222222222
 qgate() { # qgate <name> <exit> <want line start> <final_round> <comment body>...
 	local name=$1 code=$2 line=$3 fin=$4 rc

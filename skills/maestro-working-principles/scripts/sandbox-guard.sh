@@ -4,9 +4,14 @@
 #   sandbox-guard.sh [--notes <file>] [VAR ...] [-- <command> [args]]
 #
 # Reads two lines from the agent notes (--notes, else AGENTS.md, else
-# CLAUDE.md at the repo root), each value space-separated:
+# CLAUDE.md at the repo root) and from .maestro/project.conf (setting.sh),
+# each value space-separated:
 #   Sandbox env: DATA_DIR DATABASE_URL UPLOAD_BUCKET     (or: Sandbox env: none)
 #   Production data: /srv/app/data postgres://db.internal/app s3://app-uploads
+# With a settings file, the lines in the base branch's agent notes count too.
+# Entries from every place add up, so none in one never clears another's. When
+# the file and those notes hold only one of the two lines, this checkout's
+# can't complete it, nor can the arguments: the run is undeclared.
 # Every VAR that line or the arguments name must be set, non-empty and clear of
 # each Production data entry: a value may not hold an entry as a whole token,
 # nor name its host and, when the entry has one, its database or bucket path
@@ -16,7 +21,8 @@
 # symlinks resolve. With a command, runs it only when all pass. Prints names
 # and entry numbers, never a value. Its own last line, on stderr: sandbox: ok |
 # refused | undeclared. Exit 0 (or the command's code); 1 refused; 2 bad usage;
-# 3 undeclared. Bash 3.2 safe.
+# 3 undeclared; 9 refused, since an error in .maestro/project.conf may hide
+# either line. Bash 3.2 safe.
 set -u
 
 say() { printf 'sandbox: %s\n' "$*" >&2; }
@@ -49,24 +55,52 @@ elif [ ! -f "$notes" ]; then
 	exit 2
 fi
 
-field() { # field <name>: every value on lines "<name>: ..." (a "- " or "* " bullet allowed)
+lines() { # lines <name> [<file>]: every value on lines "<name>: ..." (a "- " or "* " bullet allowed)
+	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" ${2+"$2"} | tr -d '`\r'
+}
+field() {
 	[ -n "$notes" ] || return 0
-	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" "$notes" | tr -d '`\r'
+	lines "$1" "$notes"
+}
+
+# Local names only: a global here would replace the caller's variable of
+# that name, which may be one to check and which the command inherits.
+from_settings() {
+	local found v p none='' env='' names='' data=''
+	found=$(bash "$(dirname "$0")/setting.sh" lines 'Sandbox env' 'Production data') || {
+		say refused
+		exit 9
+	}
+	for v in $(printf '%s\n' "$found" | lines 'Sandbox env'); do
+		declared=1 env=1
+		[ "$v" = none ] || names=1
+		case " none ${vars[*]-} " in *" $v "*) continue ;; esac
+		valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
+		vars+=("$v")
+	done
+	for p in $(printf '%s\n' "$found" | lines 'Production data'); do
+		data=1
+		if [ "$p" = none ]; then none=1; continue; fi
+		case " ${prod[*]-} " in *" $p "*) ;; *) prod+=("$p") ;; esac
+	done
+	[ -z "$none" ] || [ ${#prod[@]} -gt 0 ] || prod=(none)
+	if [ -n "$names" ] && [ -z "$data" ]; then declared='Production data'
+	elif [ -n "$data" ] && [ -z "$env" ]; then declared='Sandbox env'; fi
 }
 
 set -f
 declared=
 for v in $(field 'Sandbox env'); do
-	declared=1
 	[ "$v" = none ] && continue
 	valid_name "$v" || { say "bad name in Sandbox env: $v"; exit 2; }
 	vars+=("$v")
 done
 prod=()
 for p in $(field 'Production data'); do prod+=("$p"); done
+from_settings
 set +f
 
-if [ -z "$declared" ] && [ ${#vars[@]} = 0 ]; then
+if [ -z "$declared" ]; then
 	say "no 'Sandbox env:' line in ${notes:-the agent notes (none found)}"
 	say undeclared
 	exit 3
@@ -161,6 +195,11 @@ done
 if [ -n "$bad" ]; then
 	say refused
 	exit 1
+fi
+if [ "$declared" = 'Production data' ] || [ "$declared" = 'Sandbox env' ]; then
+	say "no '$declared:' line in .maestro/project.conf or the base branch's agent notes"
+	say undeclared
+	exit 3
 fi
 if [ ${#vars[@]} = 0 ]; then say "ok none"; else say "ok ${vars[*]}"; fi
 [ -z "$run" ] || exec "$@"

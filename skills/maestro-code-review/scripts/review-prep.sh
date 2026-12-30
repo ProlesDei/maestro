@@ -36,7 +36,8 @@
 # Run it inside the repo, any worktree. Needs git 2.38+, gh and jq. Earlier
 # verdicts come from the PR's comments. Exit 2: bad target; 3: branch
 # lookup found no PR; 7: origin isn't on GitHub or gh is missing
-# (on-github.sh); 1: any other failure.
+# (on-github.sh); 9: no base branch, or no such [base], that resolve-base.sh
+# trusts; 1: any other failure.
 set -euo pipefail
 
 die() { echo "review-prep: $2" >&2; exit "$1"; }
@@ -51,7 +52,7 @@ elif [ "${1-}" = --check-conflicts ]; then
 fi
 [ $# -ge 1 ] && [ $# -le 2 ] || die 2 "usage: review-prep.sh [--qa|--check-conflicts] <PR number | maestro/<name>> [base]"
 target=$1
-main=${2-} given=${2-}
+given=${2-}
 
 # 4.4: "${a[@]}" of an empty array under set -u.
 [ -n "$check_conflicts" ] || ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || die 1 "needs bash 4.4 or later (macOS: brew install bash)"
@@ -72,36 +73,42 @@ gd() { git -c core.quotePath=false -c core.attributesFile=/dev/null "${attrs[@]}
 
 mainwt=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-# The base branch: the argument, else the one the agent notes declare in
-# a "Base branch: <name>" line, else the remote's default branch.
-declared=
-[ -n "$main" ] || declared=$(bash "$here/../../maestro-working-principles/scripts/base-branch.sh") ||
-	die 2 "the agent notes' Base branch: line names no valid branch"
-main=${main:-$declared}
-if [ -z "$main" ]; then
-	# The main branch, from the remote's default branch, never the PR's tree:
-	# GitHub's answer, else origin/HEAD, which goes stale when the default
-	# branch is renamed.
-	main=$(git ls-remote --symref origin HEAD 2>/dev/null |
-		sed -n 's@^ref: refs/heads/\(.*\)[[:space:]]HEAD$@\1@p' || true)
-	[ -n "$main" ] || main=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null || true)
-	main=${main#refs/remotes/origin/}
-	main=${main:-main}
-fi
-git check-ref-format "refs/heads/$main" || die 2 "invalid base branch: $main"
+# The base branch, which resolve-base.sh alone picks.
+[ -z "$given" ] || git check-ref-format "refs/heads/$given" || die 2 "invalid base branch: $given"
+main=$(bash "$here/../../maestro-working-principles/scripts/resolve-base.sh" ${given:+"$given"}) || {
+	rc=$?
+	[ $rc != 2 ] || [ -z "$given" ] || die 2 "invalid base branch: $given"
+	[ $rc != 2 ] || die 2 "the agent notes' Base branch: line names no valid branch"
+	[ -z "$given" ] || die 9 "can't use $given as the base branch"
+	die 9 "no trusted base branch; fix what the line above names, or pass the base branch after $target"
+}
+in_use='' declared=${main#* } main=${main%% *}
+case $declared in *' settings') in_use=1 declared=${declared% settings} ;; esac
 
 # The root files agents read as rules, as main has them since the last
-# fetch; the main checkout's copy only where main has none.
-rules=
+# fetch; the main checkout's copy only where main has none and, once a
+# settings file is in use, while it is on main. A link's text
+# there is only its target; followed holds the rules with links followed,
+# and unread=1 says one leads where git can't.
+rules='' followed='' unread=''
 load_rules() {
-	local f
-	rules=
+	local f at checkout=1
+	rules='' followed='' unread=''
+	! git cat-file -e "$tip:.maestro/project.conf" 2>/dev/null || in_use=1
+	[ -z "$in_use" ] || [ "$(git -C "$mainwt" symbolic-ref -q --short HEAD 2>/dev/null)" = "$main" ] || checkout=''
 	for f in AGENTS.md AGENTS.override.md CLAUDE.md CLAUDE.local.md .claude/CLAUDE.md GEMINI.md \
 		.github/copilot-instructions.md; do
 		if git cat-file -e "$tip:$f" 2>/dev/null; then
 			rules+=$(git cat-file blob "$tip:$f")$'\n'
-		elif [ -f "$mainwt/$f" ]; then
+			at=$(git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' <<<"$tip:$f")
+			case $at in
+			*' blob') followed+=$(git cat-file blob "${at% blob}")$'\n' ;;
+			dangling* | loop* | notdir* | *' tree') ;;
+			*) unread=1 ;;
+			esac
+		elif [ -n "$checkout" ] && [ -f "$mainwt/$f" ]; then
 			rules+=$(cat "$mainwt/$f")$'\n'
+			followed+=$(cat "$mainwt/$f")$'\n'
 		fi
 	done
 }
@@ -131,6 +138,7 @@ class() {
 	*/agents.md | */agent.md | */agents.override.md | */claude.md | */claude.local.md | \
 		*/gemini.md | */conventions.md | */.cursorrules | */.windsurfrules | */.clinerules | \
 		*/.clinerules/* | */.mcp.json | */skills/* | */prompts/* | */prompt/* | */agents/* | \
+		/.maestro/project.conf | \
 		/.claude/* | /.agents/* | /.codex/* | /.cursor/* | /.gemini/* | \
 		/.windsurf/* | /.kiro/* | /.junie/* | /.roo/* | /.continue/* | /.amazonq/* | /.aider* | \
 		/.github/copilot-instructions.md | /.github/instructions/* | /.github/chatmodes/* | \
@@ -259,7 +267,7 @@ elif [ "$state" = MERGED ]; then
 	stop+=$'\n'"merge_commit=$(jq -r '.mergeCommit.oid // "none"' <<<"$view")"$'\n'"remote_branch=$rb"
 elif [ "$base" != "$main" ]; then
 	stop="base $base isn't $main"
-	[ -n "$declared$given" ] ||
+	[ "$declared" != default ] || [ -n "$given" ] ||
 		stop+="; if PRs here target $base, add the line \"Base branch: $base\" to the agent notes (AGENTS.md)"
 fi
 if [ -n "$stop" ]; then
@@ -457,12 +465,34 @@ else
 fi
 # round_cap: review Kickbacks before a NO-GO must escalate, the one
 # number every skill reads: 2, or the agent notes' line `Round cap: <n>`,
-# 1 to 9.
-round_cap=2 re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
-if [[ $rules =~ $re ]]; then
+# 1 to 9. A Round cap: in .maestro/project.conf (setting.sh) counts too:
+# the lower of the two wins, and an error in the file that may hide it
+# caps at 2. settings_warn, printed only when there is one, names each
+# settings error, a file that disagrees with the notes or raises the cap.
+# Notes that are links count as the files they lead to: the lower cap wins,
+# and a link git can't follow caps at 2.
+round_cap=2 noted='' re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
+for text in "$rules" "$followed"; do
+	[[ $text =~ $re ]] || continue
 	round_cap=${BASH_REMATCH[2]}
 	[[ $round_cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $round_cap isn't 1 to 9"
+	[ -n "$noted" ] && [ "$noted" -lt "$round_cap" ] || noted=$round_cap
+	round_cap=$noted
+done
+setting() { bash "$here/../../maestro-working-principles/scripts/setting.sh" "$1" --base "$main" "${@:2}"; }
+settings_warn=$(setting check 2>&1 >/dev/null | tr '\n' ';' || true)
+settings_warn=${settings_warn%;}
+if ! cap=$(setting get 'Round cap' 2>/dev/null); then
+	[ "$round_cap" -le 2 ] || round_cap=2
+elif [ -n "$cap" ]; then
+	if [ -n "$noted" ] && [ "$cap" != "$noted" ]; then
+		settings_warn+="${settings_warn:+;}Round cap is $cap in .maestro/project.conf and $noted in the agent notes; the lower wins"
+	elif [ -z "$noted" ] && [ "$cap" -gt 2 ]; then
+		settings_warn+="${settings_warn:+;}.maestro/project.conf raises Round cap from 2 to $cap"
+	fi
+	[ -n "$noted" ] && [ "$noted" -lt "$cap" ] || round_cap=$cap
 fi
+[ -z "$unread" ] || [ "$round_cap" -le 2 ] || round_cap=2
 # rounds_left: review Kickbacks left before a NO-GO must escalate. A
 # Kickback is any NO-GO form the skills read: post-verdict.sh's
 # "Kickback: <n> blocker(s)", or wait-review.sh's older "Review: NO-GO",
@@ -590,6 +620,7 @@ fi
 		echo "qa_last_main=${qa_main:-none}"
 	fi
 	echo "round_cap=$round_cap"
+	[ -z "$settings_warn" ] || echo "settings_warn=$settings_warn"
 	echo "rounds_left=$rounds_left"
 	echo "kicked=${kicked:-none}"
 	echo "rounds=$rounds"

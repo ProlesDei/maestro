@@ -49,7 +49,12 @@ if [[ $remote != "$tested_base" ]]; then
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
-release_url=$(post_release_url)
+release_url=
+if trusted=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh" "$base"); then
+	release_url=$(post_release_url "$trusted")
+else
+	echo 'merge-reviewed: no Post-release check: no trusted base branch to read it from' >&2
+fi
 out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
 view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
 if [[ $(jq -r .state <<<"$view") != MERGED ]]; then

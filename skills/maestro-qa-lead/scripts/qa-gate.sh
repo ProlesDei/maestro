@@ -9,7 +9,8 @@
 #   0 go        review's GO at the head: test.
 #   0 final     no verdict at the head yet, on the final round: test.
 #   0 parallel  no verdict at the head yet, and the agent notes hold the
-#               line "Parallel QA: yes": test.
+#               line "Parallel QA: yes", or .maestro/project.conf does
+#               (setting.sh): test.
 #   1 rejected  review's Kickback, NO-GO or Escalation at the head: the
 #               line reads "QA not needed: review rejected <sha>: <verdict>";
 #               test nothing and post nothing.
@@ -20,7 +21,10 @@
 # The notes line ("- " or "* " bullet and backticks allowed) is read like
 # the Base branch: line: the main checkout's AGENTS.md, then its
 # CLAUDE.md, then the same files at this checkout's root; the first that
-# has one decides. Bash 3.2 safe.
+# has one decides. With a settings file, the base branch's notes decide in
+# their place, so a stale checkout's don't. When file and notes differ, or
+# an error in the file may hide its line, QA waits, and a stderr line says
+# why. Bash 3.2 safe.
 set -u
 die() { echo "qa-gate: $2" >&2; exit "$1"; }
 usage='usage: qa-gate.sh <pr> <head-sha> <final_round: yes|no>'
@@ -31,7 +35,7 @@ case $final in yes | no) ;; *) die 2 "final_round must be yes or no; $usage" ;; 
 here=$(dirname -- "${BASH_SOURCE[0]}")
 bash "$here/../../maestro-working-principles/scripts/on-github.sh" qa-gate || exit
 
-parallel=no
+parallel=no from='the agent notes say'
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
 mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.md"; do
@@ -42,6 +46,20 @@ for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.m
 	parallel=$v
 	break
 done
+if ! found=$(bash "$here/../../maestro-working-principles/scripts/setting.sh" lines 'Parallel QA'); then
+	parallel=no
+elif [ -n "$found" ]; then
+	values() { sed -n 's/^Parallel QA: //p' | awk '{ print tolower($1) }' | sort -u; }
+	file=$(printf '%s\n' "${found%%"# agent notes"*}" | values)
+	noted=$(printf '%s\n' "${found#*"# agent notes"}" | values)
+	parallel=no
+	case $file:$noted in
+	yes:yes | :yes) parallel=yes ;;
+	yes:) parallel=yes from='.maestro/project.conf says' ;;
+	no:no | no: | :*) ;;
+	*) echo "qa-gate: no parallel QA: .maestro/project.conf and the base branch's agent notes differ on Parallel QA" >&2 ;;
+	esac
+fi
 
 out=$(WAIT_REVIEW_INTERVAL=0 bash "$here/wait-review.sh" "$pr" "$head" --timeout-min 0 2>&1)
 rc=$?
@@ -63,7 +81,7 @@ case $rc:$out in
 		echo "qa_start=final: the final round; no review verdict at $head yet"
 		exit 0
 	elif [ "$parallel" = yes ]; then
-		echo "qa_start=parallel: the agent notes say Parallel QA: yes; no review verdict at $head yet"
+		echo "qa_start=parallel: $from Parallel QA: yes; no review verdict at $head yet"
 		exit 0
 	fi
 	echo "qa_start=wait: no review verdict at $head yet"

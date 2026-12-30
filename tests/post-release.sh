@@ -6,6 +6,7 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 git init -q
 git -c user.name=test -c user.email=test commit -q --allow-empty -m init
+git remote add origin "$tmp"
 git worktree add -q --detach linked
 cd linked
 url="https://$(basename "$tmp")/health"
