@@ -7,24 +7,34 @@
 #     Prints settings=ok or settings=none. To check a copy, a PR's too,
 #     without using it:
 #       git show <sha>:.maestro/project.conf | setting.sh check --file -
-#   setting.sh lines [--base <branch>] <key>...
-#     For sandbox-guard.sh and qa-gate.sh. Nothing while no settings file
-#     is in use (resolve-base.sh), else "# .maestro/project.conf" and the
-#     base branch's lines for the keys, none when it has no file, then
-#     "# agent notes" and the base branch's: per key, those of its
-#     AGENTS.md, else of its CLAUDE.md, links followed.
+#   setting.sh rules
+#     Prints all validated settings from the base as Key: value lines.
+#   setting.sh lines [--base <branch> | --commit <sha>] <key>...
+#     Prints "# .maestro/project.conf" and the file's matching lines,
+#     then "# agent notes" and each key's lines from AGENTS.md or, if
+#     absent there, CLAUDE.md. Follows links. With --commit, reads only
+#     that commit and checks notes even without a settings file. Otherwise
+#     prints nothing when no settings file is in use.
 #
 # The file holds one "Key: value" per line. It is parsed as text, never
 # run. A # opens a comment only as a line's first character. Keys:
-#   Settings format: 1        (1 when absent)
+#   Settings format: 1|2      (1 when absent)
 #   Base branch: <branch>     read through resolve-base.sh, not here
 #   Round cap: <1 to 9>
 #   Parallel QA: yes|no
 #   Post-release check: <http or https URL>
 #   Sandbox env: <vars>|none  Production data: <entries>|none
-# The last two are lists: space-separated, and the key may repeat.
+# The last two take space-separated lists and may repeat.
+# Format 2 also accepts:
+#   Project: <id>             Tests per change: asked|required
+#   Uses storybook: yes|no    App in PR: yes|no
+#   Screen proof: <text>      E2E runs on: pr|release
+#   Release branch: <text>    Staging URL: <text>    Staging sign-in: <text>
+#   Merged by: qa|outside|outside if <absolute or ~/ path>
+# Repeat Check, Unit tests, Interaction tests and E2E tests for each command.
+# PR proof, Needs owner, Banned and Accepted gap take text and may repeat.
 #
-# With no --file it reads origin/<base>'s copy as last fetched, else the
+# With no --file or --commit it reads origin/<base>'s copy as last fetched, else the
 # main checkout's while that is on <base>. Any other copy may be a PR's
 # own: it never counts, and with no origin/<base> to read it is an error.
 # <base> is --base, else the one resolve-base.sh trusts: it holds the rules.
@@ -94,7 +104,9 @@ else
 		'rules;' | 'get;Screen proof;')
 			git remote get-url "$base_remote" >/dev/null 2>&1 || in_use || none ;;
 		esac
-		found=$(resolve_base --settings) || exit 9
+		offline=''
+		[ "$cmd$keys" != 'get;Screen proof;' ] || offline=--offline-if-absent
+		found=$(resolve_base --settings "$offline") || exit 9
 		[ -n "$found" ] || none
 		base=${found%% *}
 	fi
@@ -111,7 +123,7 @@ else
 			[ -n "$found" ] || [ -f "$mainwt/$conf" ] || none
 			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; run git fetch origin $base:refs/remotes/origin/$base"
 		fi
-		[ "$cmd" = lines ] && [ -n "$found" ] || none
+		[ "$cmd" = lines ] && [ -n "$found$commit" ] || none
 		text=''
 		[ -n "$tip" ] || checkout=1
 	fi

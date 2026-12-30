@@ -14,7 +14,8 @@
 #
 # Every body needs the line "No visible UI change" or the line
 # "Screenshots: at <full head sha>" with 4 or more embedded images
-# (before and after, phone and desktop). A changed .html, .htm, .css,
+# (before and after, phone and desktop). With Screen proof set, embed
+# an image or link the report at that head. A changed .html, .htm, .css,
 # .scss, .sass, .less, .tsx, .jsx, .vue or .svelte file, other than a
 # test or story, is a UI file: with neither line, the fail names it;
 # with "No visible UI change", a warn line does. Any other file under
@@ -25,7 +26,8 @@
 # Prints any warn lines, then ok, exit 0; or a fail line per problem,
 # then any warn lines, exit 1. Exit 2: usage; 6: gh or git couldn't
 # read the PR, body or diff; 7: for a PR, origin isn't on GitHub or gh
-# is missing (on-github.sh), so pass --file.
+# is missing (on-github.sh), so pass --file. Exit 9 means the script
+# could not read a trusted Screen proof setting.
 set -uo pipefail
 
 die() { echo "pr-body-lint: $2" >&2; exit "$1"; }

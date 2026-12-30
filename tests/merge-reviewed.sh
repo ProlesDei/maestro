@@ -264,11 +264,16 @@ reset_fixture 'bad argument'
 verify 2 '' 'bad argument' "$scripts/merge-reviewed.sh" 1 short base "$G"
 export HOME="$tmp"
 git checkout -q --detach "$G"
-mkdir -p .maestro
 policy() {
-    printf 'Settings format: 2\nMerged by: %s\n' "$2" >.maestro/project.conf
+    if [[ -n $2 ]]; then
+        mkdir -p .maestro
+        printf 'Settings format: 2\nMerged by: %s\n' "$2" >.maestro/project.conf
+        git add .maestro/project.conf
+    else
+        git rm -q --ignore-unmatch .maestro/project.conf
+    fi
     printf '%s\n' "${3-}" >AGENTS.md
-    git add .maestro/project.conf AGENTS.md
+    git add AGENTS.md
     git commit -q --allow-empty -m policy
     git push -q origin HEAD:refs/heads/policy
     start "$1" "$(git rev-parse HEAD)"
@@ -288,3 +293,6 @@ policy 'QA can merge without the marker' 'outside if ~/marker'
 merge
 merged "$moved_merge"
 check 4 "$moved_merge" "onto an untested base $disjoint"
+policy 'base notes alone stop QA before any merge call' '' '- Merged by: outside'
+printf 'Merged by: qa\n' >AGENTS.md
+check 8 '' 'Merged by: outside'

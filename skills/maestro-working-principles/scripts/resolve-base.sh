@@ -165,7 +165,7 @@ ask_default() {
 		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null) &&
 			valid_branch "$default" && return 0
 	fi
-	base_fail "can't tell the base branch: $base_remote didn't name its default branch"
+	return 1
 }
 # see_default: fetch the default branch where this clone may lack it: one set to
 # fetch only some branches, or one with no origin/HEAD, which a full clone has,
@@ -265,7 +265,10 @@ resolve_base() {
 	*) given=${1-} ;;
 	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	ask_default
+	if ! ask_default; then
+		if [[ ${2-} == --offline-if-absent ]] && ! in_use; then return 0; fi
+		base_fail "can't tell the base branch: $base_remote didn't name its default branch"
+	fi
 	see_default
 	! settings_base || return 0
 	[ -z "$only" ] || return 0

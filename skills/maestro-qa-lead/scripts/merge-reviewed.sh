@@ -6,8 +6,9 @@
 # an untested base (main moved, touching none of the PR's files), M on
 # stdout; 5: not merged (queued, auto-merge or refused), with gh's reason
 # and the auto-merge state; 6: gh or git couldn't read the state, so reread the PR;
-# 7: origin isn't on GitHub or gh is missing (on-github.sh). Each but
-# 0 and 2 gives its reason in one stderr line.
+# 7: origin isn't on GitHub or gh is missing (on-github.sh).
+# Exit 8 leaves the PR open for an outside merger named in the base's
+# settings or notes. Exit 9 stops before merge on a settings error.
 set -euo pipefail
 die() { printf 'merge-reviewed: %s\n' "${2//$'\n'/ }" >&2; exit "$1"; }
 [[ $# == 4 ]] || die 2 'usage: merge-reviewed.sh pr head base tested_base'
