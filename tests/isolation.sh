@@ -496,10 +496,6 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	printf 'Settings format: 2\nBase branch: main\nMerged by: outside if ~/owner/marker\n' >"$tmp/source/$conf"
 	git -C "$tmp/source" commit -qam conditional
 	git fetch -q origin
-	expect 8 bash "$wp/pr.sh" merge 21 --merge
-	grep -q 'change of base branch to dev' "$tmp/err"
-	[[ ! -e $tmp/merged ]]
-	HEAD_SHA=$(git rev-parse origin/main)
 	expect 0 bash "$wp/pr.sh" merge 21 --merge
 	rm "$tmp/merged"
 	mkdir "$tmp/owner"

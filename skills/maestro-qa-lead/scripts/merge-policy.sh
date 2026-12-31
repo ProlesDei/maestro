@@ -66,7 +66,10 @@ check_setup() {
 		declared "$head:"
 		new=${base:-$branch}
 		[[ $new != "$branch" ]] || exit 0
-		if fork=$(git merge-base "$oid" "$head" 2>/dev/null); then
+		if tree=$(git merge-tree --write-tree "$oid" "$head" 2>/dev/null); then
+			declared "$tree:"
+			[[ -n $broken || ${base:-$branch} != "$branch" ]] || exit 0
+		elif fork=$(git merge-base "$oid" "$head" 2>/dev/null); then
 			declared "$fork:"
 			[[ $base != "$new" ]] || exit 0
 		fi
