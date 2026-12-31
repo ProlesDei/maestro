@@ -5,19 +5,20 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 fi
 maestro_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "$maestro_scripts/on-github.sh" || exit
-maestro_pin_github pr || exit
 unset maestro_checked_pr
 
 maestro_gh_mode=${MAESTRO_GH_MODE:-auto}
 case $maestro_gh_mode in
 auto)
-	maestro_gh_mode=graphql
-	if ! maestro_probe=$(GH_PROMPT_DISABLED=1 gh api graphql -f 'query=query { viewer { login } }' 2>&1); then
-		if grep -Eiq '403|forbidden|permission|not accessible|access denied' <<<"$maestro_probe"; then
-			maestro_gh_mode=rest
+	maestro_gh_mode=$(
+		maestro_pin_github pr || exit
+		if ! maestro_probe=$(GH_PROMPT_DISABLED=1 gh api graphql -f 'query=query { viewer { login } }' 2>&1) &&
+			grep -Eiq '403|forbidden|permission|not accessible|access denied' <<<"$maestro_probe"; then
+			echo rest
+		else
+			echo graphql
 		fi
-	fi
-	unset maestro_probe ;;
+	) || exit ;;
 graphql | rest) ;;
 *) echo 'MAESTRO_GH_MODE must be auto, graphql or rest' >&2; exit 2 ;;
 esac
@@ -27,24 +28,30 @@ maestro_pr_command() {
 	if [[ $maestro_gh_mode == graphql ]]; then echo "gh pr $*"; else echo "pr.sh $*"; fi
 }
 
-maestro_repo_view() {
+maestro_api() (
+	maestro_pin_github pr || return
+	gh api "$@"
+)
+
+maestro_repo_view() (
+	maestro_pin_github pr || return
 	if [[ $maestro_gh_mode == graphql ]]; then
 		gh repo view --json "$1" --jq "$2"
 	else
 		gh api "$maestro_repo" | jq -r "{url:.html_url,defaultBranchRef:{name:.default_branch}} | $2"
 	fi
-}
+)
 
 maestro_comments() {
-	gh api --paginate "$maestro_repo/issues/$1/comments"
+	maestro_api --paginate "$maestro_repo/issues/$1/comments"
 }
 
 maestro_comment() {
-	gh api "$maestro_repo/issues/$1/comments" -F "body=@$2" --jq .id
+	maestro_api "$maestro_repo/issues/$1/comments" -F "body=@$2" --jq .id
 }
 
 maestro_find_pr() {
-	gh api "$maestro_repo/pulls?head={owner}:$1&state=$2&per_page=1" --jq "$3"
+	maestro_api "$maestro_repo/pulls?head={owner}:$1&state=$2&per_page=1" --jq "$3"
 }
 
 maestro_rest_view() {
@@ -118,10 +125,18 @@ maestro_rest_merge() {
 
 maestro_pr() (
 	set -o pipefail
+	maestro_pin_github pr || return
 	[[ $# -gt 0 ]] || { echo 'usage: pr.sh view|list|create|edit|diff|checks|merge ...' >&2; return 2; }
-	local arg url number repo
+	local arg url number repo value=
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
 	for arg in "$@"; do
+		if [[ -n $value ]]; then value=; continue; fi
+		case $arg in
+		--title | --body | --body-file | --base | --head | --state | --limit | --json | --jq | -q | --add-label | --remove-label | --match-head-commit)
+			value=1; continue ;;
+		-t) value=1; continue ;;
+		-t?*) [[ $1 != create && $1 != edit ]] || continue ;;
+		esac
 		if [[ $arg == --repo || $arg == --repo=* || $arg =~ ^-[a-zA-Z]*R ]]; then
 			echo 'pr.sh: repository overrides are not allowed' >&2
 			return 10

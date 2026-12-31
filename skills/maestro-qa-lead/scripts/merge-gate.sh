@@ -64,7 +64,7 @@ why=$(jq -r --arg main "$main" '[
 	if .baseRefName != $main then "base \(.baseRefName) isn'"'"'t \($main)" else empty end,
 	if .isCrossRepository then "fork" else empty end] | join(", ")' <<<"$view")
 [[ -z $why ]] || die 1 "action=stop: PR $pr: $why"
-me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
+me=$(maestro_api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
 comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 firsts=$(jq -r --arg me "$me" \
 	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | ([.id, (.body | scan("(?<![0-9A-Za-z])[0-9]{6,}(?![0-9A-Za-z])"))] | join(" ")) + "|" + (.body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; ""))' <<<"$comments") ||
@@ -177,9 +177,9 @@ view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh
 [[ $(jq -r .baseRefName <<<"$view") == "$main" ]] || die 1 "action=stop: PR $pr merged outside $main"
 merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"
-if [[ -n $rest_branch ]] && ref=$(gh api "${maestro_repo:?}/git/ref/heads/$rest_branch" 2>/dev/null) &&
+if [[ -n $rest_branch ]] && ref=$(maestro_api "${maestro_repo:?}/git/ref/heads/$rest_branch" 2>/dev/null) &&
 	[[ $(jq -r .object.sha <<<"$ref") == "$head" ]]; then
-	gh api -X DELETE "$maestro_repo/git/refs/heads/$rest_branch" >/dev/null 2>&1 || true
+	maestro_api -X DELETE "$maestro_repo/git/refs/heads/$rest_branch" >/dev/null 2>&1 || true
 fi
 echo "$merge"
 post_release_report "$release_url"
