@@ -81,8 +81,8 @@ If it fails or you stop it (Ctrl-C) partway, it puts every file back as it was.
 
 In every repo where the owner merges, set `Merged by: outside` in `.maestro/project.conf`. Sessions must open PRs for the owner to merge instead of committing directly to the owner's branches. This includes both setup steps below.
 
-1. Add your [agent notes](#tell-the-agents-about-your-project), the staged files and any `.maestro/project.conf` to the base branch. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
-2. If the base differs from the default branch, also add the `Base branch:` line to the default branch's agent notes or `.maestro/project.conf`. Maestro reads that line there to find the base.
+1. Create the base branch first if it does not exist, and publish it to `origin`. Add your [agent notes](#tell-the-agents-about-your-project), the staged files and any `.maestro/project.conf` to it. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
+2. If the base differs from the default branch, publish identical agent notes and `.maestro/project.conf` on the default branch, with the `Base branch:` line in them. Maestro reads that line there to find the base, and identical files keep the first promotion free of conflicts in them.
 
 First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
 
@@ -121,6 +121,7 @@ The skills read your repo's `AGENTS.md` or `CLAUDE.md` for what's specific to yo
 - **The board**: which one, how agents reach it, and how they claim and release a ticket, and where each status and field lives (say, a `status:in_review` label or a `Route:` line in the body).
 - **Start the app**: the command, its port, where a worktree gets its env file and its own database, and how to run several copies at once without a clash; or that there is no app, and which commands show a change works.
 - **Sandbox and production data**: a line `Sandbox env: <vars>` naming each env var that points a run at data (or `Sandbox env: none`), and a line `Production data: <entries>` listing each real data path, database host and name, and bucket, space-separated. Every test, QA and demo run sets those vars to its own fresh state and goes through `sandbox-guard.sh`, which refuses a production entry. Without the lines, review and QA run nothing that could write data and ask you to add them.
+- **Separate `DB_HOST` and `DB_NAME` variables**: list the bare production host, such as `db.internal`, under `Production data`. An entry like `db.internal/app` does not match a variable that holds only the host.
 - **Base branch**, if PRs target an integration branch rather than the default branch: a line `Base branch: development`. Review, QA, prune and the merge gate then use it as the main branch.
 - **Post-release check** (optional). Add `Post-release check: <URL>` to the same agent notes. Use a read-only HTTP or HTTPS health endpoint that needs no credentials. After a confirmed merge, Maestro sends one GET with a 15-second timeout. Only a 2xx response passes. The merge report flags failures for the owner. Maestro never reverts the merge. Leave the line out to skip the request.
 - **Regenerable files**: ignored files a finished worktree may lose, such as build outputs and copied env files.

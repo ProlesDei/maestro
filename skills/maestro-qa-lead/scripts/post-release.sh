@@ -9,11 +9,10 @@ post_release_url() (
 	# shellcheck source=skills/maestro-working-principles/scripts/resolve-base.sh
 	source "$post_release_dir/../../maestro-working-principles/scripts/resolve-base.sh"
 	if [[ -z $trusted ]]; then
-		if ! trusted=$(bash "$base_scripts/resolve-base.sh" --settings); then
+		if ! trusted=$(bash "$base_scripts/resolve-base.sh"); then
 			echo 'post-release: no Post-release check: no trusted base branch to read it from' >&2
 			return 0
 		fi
-		trusted=${trusted:+$trusted settings}
 	fi
 	mainwt=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 	first() {
@@ -28,15 +27,19 @@ post_release_url() (
 		trusted=${trusted%% *}
 		set=$(bash "$base_scripts/setting.sh" get --base "$trusted" 'Post-release check') || set=
 		for file in AGENTS.md CLAUDE.md; do
-			base_text "$trusted" "$file" || continue
+			at "$(tip_of "$trusted"):" "$file" || continue
 			url=$(first <<<"$text")
 			[[ -z $url ]] || break
 		done
 	else
-		top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-		for file in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.md"; do
-			[[ -f $file ]] || continue
-			url=$(first <"$file")
+		read -r branch tip _ <<<"$trusted"
+		if [[ ! $tip =~ ^[0-9a-f]{40}$ ]]; then
+			(fetch_tip "$branch") || return 0
+			tip=$(tip_of "$branch") || return 0
+		fi
+		for file in AGENTS.md CLAUDE.md; do
+			at "$tip:" "$file" || continue
+			url=$(first <<<"$text")
 			[[ -z $url ]] || break
 		done
 	fi

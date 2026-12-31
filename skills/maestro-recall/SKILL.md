@@ -11,15 +11,17 @@ You hand back a brief of where a topic stands now. Read only: change nothing, wr
 ## Phase A: Set the scope
 
 1. Set the window: the last 7 days, or the number `--since` gives.
-2. Search the current repo only. Never read another project's history unless asked.
+2. Search the current repo only. Never read another project's history unless asked. Note its identity: the remote URL and the `Project` id from [project settings](../maestro-working-principles/SKILL.md#project-settings), if set.
 3. List the search words: the topic, ticket ids, branch names, file names, people.
 
 ## Phase B: Search, newest first
 
+Check the repository before you read any exchange or ticket body. Two repos can share one Claude folder, search tool or ticket board. Read a hit's metadata first: a session's recorded `cwd` and remote URL, or a ticket's repo or project field. A hit is this repo's when that names this repo's remote or `Project` id, the session ran in this checkout or one of its worktrees, or the board holds only this repo's tickets. Skip a hit that names another repo or project, or that you can't tie to this one.
+
 1. **Chat history.** Search the harness's session logs, newest file first. Read only the matching exchanges, never whole transcripts. Skip the current session.
-   - Claude Code: `~/.claude/projects/<cwd with each character but a letter or digit as ->/*.jsonl`, plus that project's `memory/` folder.
+   - Claude Code: `~/.claude/projects/<cwd with each character but a letter or digit as ->/*.jsonl`, plus that project's `memory/` folder, unless a session in it belongs to another repo.
    - Codex: `~/.codex/sessions/`. If `codex` or that folder is missing, skip this source and say why under `Sources:`.
-2. **Tickets.** List the tickets on the ticket board with their bodies, then read each match's whole comment trail and history.
+2. **Tickets.** List this repo's tickets on the ticket board, filtering by repo or project where the board can. Read each match's body, whole comment trail and history.
 3. **Git.** Search commits across all refs in the time window, scoped to the paths that match. Check local and remote branches and linked worktrees.
 4. **PRs.** Search PRs for the topic.
 5. **Decisions.** The repo's decision log or ADR folder, if it has one.

@@ -36,30 +36,33 @@ here=$(dirname -- "${BASH_SOURCE[0]}")
 bash "$here/../../maestro-working-principles/scripts/on-github.sh" qa-gate || exit
 
 parallel=no from='the agent notes say'
-top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.md"; do
-	[ -f "$f" ] || continue
-	v=$(sed -n 's/^[[:space:]]*[-*]\{0,1\}[[:space:]]*`\{0,1\}Parallel QA:[`[:space:]]*//p' "$f" |
-		tr -d '`\r' | awk 'NF { print tolower($1); exit }')
-	[ -n "$v" ] || continue
-	parallel=$v
-	break
-done
-if ! found=$(bash "$here/../../maestro-working-principles/scripts/setting.sh" lines 'Parallel QA'); then
+principles=$here/../../maestro-working-principles/scripts
+if ! found=$(bash "$principles/setting.sh" lines 'Parallel QA'); then
 	echo "qa_start=blocked: cannot read project settings"
 	exit 6
 elif [ -n "$found" ]; then
 	values() { sed -n 's/^Parallel QA: //p' | awk '{ print tolower($1) }' | sort -u; }
 	file=$(printf '%s\n' "${found%%"# agent notes"*}" | values)
 	noted=$(printf '%s\n' "${found#*"# agent notes"}" | values)
-	parallel=no
 	case $file:$noted in
 	yes:yes | :yes) parallel=yes ;;
 	yes:) parallel=yes from='.maestro/project.conf says' ;;
 	no:no | no: | :*) ;;
 	*) echo "qa-gate: no parallel QA: .maestro/project.conf and the base branch's agent notes differ on Parallel QA" >&2 ;;
 	esac
+else
+	source "$principles/resolve-base.sh"
+	if pinned=$(resolve_base --rules 2>/dev/null); then
+		for f in AGENTS.md CLAUDE.md; do
+			if ! at "${pinned#* }:" "$f"; then
+				[[ $(git remote get-url "${base_remote:?}") -ef . ]] && at "$PWD/" "$f" || continue
+			fi
+			v=$(noted 'Parallel QA' | awk 'NR == 1 { print tolower($3) }')
+			[ -n "$v" ] || continue
+			parallel=$v
+			break
+		done
+	fi
 fi
 
 out=$(WAIT_REVIEW_INTERVAL=0 bash "$here/wait-review.sh" "$pr" "$head" --timeout-min 0 2>&1)

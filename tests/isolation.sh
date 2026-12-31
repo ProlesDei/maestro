@@ -79,6 +79,9 @@ if [[ -n ${HELPER-} ]]; then
 	case "$*" in
 	'pr create --base dev --head topic --title -Release notes --body-file body') echo created ;;
 	'api -X POST repos/{owner}/{repo}/pulls -f base=dev -f head=topic -f title=-Release notes -F body=@body -F draft=false') echo '{"html_url":"created"}' ;;
+	'pr edit 21 -m'*)
+		[[ $# == 6 && $4 == "$MILESTONE" && $5 == "$TEXT_FLAG" && $6 == "$LINK" ]] || exit 1
+		echo edited ;;
 	'pr edit 21 '*)
 		[[ $# == 7 && ( $4 == --body || $4 == -b ) && $5 == "$LINK" &&
 			( $6 == --title || $6 == -t ) && $7 == "$LINK" ]] || exit 1
@@ -381,6 +384,32 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		rm "$tmp/merged"
 	done
 	echo 'ok: sourced PR commands follow the current worktree and keep -R titles intact'
+	git -C "$tmp/first" remote rename first origin
+	for mode in graphql rest; do
+		MAESTRO_GH_MODE=$mode expect 8 bash -c '
+			source "$1" && source "$2" || exit 1
+			die() { echo "$2" >&2; exit "$1"; }
+			pr=21
+			TEST_OWNER=allowed check_merge_policy --base dev
+			cd "$3/first" || exit 1
+			maestro_pr merge 21 --merge --match-head-commit "$4"
+		' _ "$wp/pr.sh" "$qa/merge-policy.sh" "$tmp" "$stable"
+		grep -q 'Merged by: outside' "$tmp/err"
+		[[ ! -e $tmp/merged && ! -e $tmp/wrong ]]
+	done
+	echo 'ok: approval for PR 21 cannot cross into another repository with an outside merger'
+	for milestone in -mv1 -m=v1 -mRelease; do
+		for flag in -t --title -b --body; do
+			MILESTONE=$milestone TEXT_FLAG=$flag expect 0 bash "$wp/pr.sh" edit 21 "$milestone" "$flag" "$LINK"
+			grep -qx edited "$tmp/out"
+		done
+		rm "$tmp/called"
+		expect 10 bash "$wp/pr.sh" edit "$milestone" -B -b "$LINK" -B main
+		[[ ! -e $tmp/called ]]
+	done
+	expect 10 bash "$wp/pr.sh" merge 21 -mRteam/other
+	[[ ! -e $tmp/called ]]
+	echo 'ok: attached milestones preserve title and body links and cannot hide a foreign target'
 )
 echo 'ok: GraphQL and REST reject overrides, foreign PRs, wrong bases and outside merges and allow QA merges'
 git remote remove origin

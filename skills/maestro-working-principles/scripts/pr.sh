@@ -130,6 +130,11 @@ maestro_pr() (
 	local arg url number repo value='' ambiguous=''
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
 	for arg in "$@"; do
+		if [[ $1 == edit && $arg == -m?* ]]; then
+			value=''
+			ambiguous=''
+			continue
+		fi
 		if [[ $arg == --repo || $arg == --repo=* || $arg =~ ^-[a-zA-Z]*R ]]; then
 			if [[ -n $value && $arg == -R?* && $arg != -R=* && $arg != */* ]]; then
 				value=

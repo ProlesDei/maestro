@@ -471,14 +471,14 @@ fi
 # settings error, a file that disagrees with the notes or raises the cap.
 # Notes that are links count as the files they lead to: the lower cap wins,
 # and a link git can't follow caps at 2.
-round_cap=2 noted='' re=$'(^|\n)[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
-for text in "$rules" "$followed"; do
-	[[ $text =~ $re ]] || continue
-	round_cap=${BASH_REMATCH[2]}
-	[[ $round_cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $round_cap isn't 1 to 9"
-	[ -n "$noted" ] && [ "$noted" -lt "$round_cap" ] || noted=$round_cap
-	round_cap=$noted
-done
+noted='' re='^[-*[:blank:]]*`?Round cap:`?[[:blank:]]*([^[:space:]`]*)'
+while IFS= read -r line; do
+	[[ $line =~ $re ]] || continue
+	cap=${BASH_REMATCH[1]}
+	[[ $cap =~ ^[1-9]$ ]] || die 1 "agent notes: Round cap: $cap isn't 1 to 9"
+	[ -n "$noted" ] && [ "$noted" -lt "$cap" ] || noted=$cap
+done <<<"$rules$followed"
+round_cap=${noted:-2}
 setting() { bash "$here/../../maestro-working-principles/scripts/setting.sh" "$1" --base "$main" "${@:2}"; }
 settings_warn=$(setting check 2>&1 >/dev/null | tr '\n' ';' || true)
 settings_warn=${settings_warn%;}

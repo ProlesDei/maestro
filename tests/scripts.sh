@@ -489,6 +489,25 @@ if [ $? = 1 ] && grep -q 'no file' "$s/err"; then ok "stats-summary: exit 1 with
 # sandbox-guard.sh: a run reaches no declared production data.
 sg=$repo/skills/maestro-working-principles/scripts/sandbox-guard.sh
 git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/plink"
+: >"$s/prod/live"
+ln -s "$s/prod/live" "$s/alias"
+ln -s ../../alias "$s/sg/sub/chain"
+ln -s ../../prod/db "$s/sg/sub/link"
+ln -s "$s/sg/sub" "$s/prod/away"
+mkdir "$s/sg/sub/daily"
+ln -s "$s/prod/live" "$s/sg/sub/daily/db:latest"
+ln -s "$s/sg" "$s/sg/sub/daily/away"
+ln -s "$s/prod/live" "$s/sg/sub/db:latest"
+ln -s ../prod/future "$s/sg/future"
+ln -s loop "$s/sg/sub/loop"
+ln -s "$s/sg/sub" "$s/safe"
+mkdir -p "$s/sg/base/work"
+ln -s base/work "$s/sg/cwd"
+ln -s ../sub/daily "$s/sg/base/away"
+ln -s "$s/prod/live" "$s/sg/base/live"
+ln -s "$s/prod/live" "$s/sg/side"
+ln -s "$s/prod/live" "$s/sg/sub/file:live"
+ln -s "$s/prod/live" "$s/sg/sub/daily/live"
 git -C "$s/sg" remote add origin .
 save_lists() { git -C "$s/sg" add -A && git -C "$s/sg" commit -qm lists; }
 printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
@@ -498,6 +517,28 @@ unset APP_DATA DB_URL DATA_DIR
 tmpd=$(mktemp -d)
 for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/prod|zz9" "a relative path into production|../../prod/db|zz9" \
 	"a symlink into production|$s/plink/x|zz9" "a path holding production|$s|zz9" "~ holding production|~|zz9" \
+	"a file symlink|$s/alias|zz9" "a relative symlink chain|chain|zz9" "a dangling file symlink|../future|zz9" \
+	"a directory symlink followed by ..|link/../live|zz9" "a symlink loop|./loop|zz9" \
+	"a path that enters production when .. collapses first|../../prod/away/../live|zz9" \
+	"a file URI that enters production when .. collapses first|file://$s/%70rod/away/%2e%2E/live|zz9" \
+	"a file URI inside production before following links|file://$s/%70rod/away/test|zz9" \
+	"a relative symlink with a colon|daily/db:latest|zz9" "a bare symlink with a colon|db:latest|zz9" \
+	"a file symlink after collapsing ..|daily/away/../db:latest|zz9" \
+	"a file URI through a symlink|file://$s/alias|zz9" "an encoded file URI|file://$s/%70rod/live|zz9" \
+	"a file URI with a host|FILE://localhost$s/pr%6Fd%2Flive?mode=ro#x|zz9" \
+	"a file URI with an empty segment before ..|file://$s/sg/sub//../chain|zz9" \
+	"a file URI with an empty segment before an encoded ..|file://$s/sg/sub//%2e%2E/chain|zz9" \
+	"a file URI with a backslash before ..|file://$s/sg/sub/x\\..\\chain|zz9" \
+	"a relative file URI|file:chain?mode=ro|zz9" "a relative file URI in a directory|file:daily/db%3Alatest?mode=ro|zz9" \
+	"a relative file URI with ..|file:../../alias?mode=ro|zz9" "a symlink whose name starts with file:|file:live|zz9" \
+	"a relative file URI with an empty segment before an encoded ..|file:daily//%2e%2e/live?mode=ro|zz9" \
+	"a relative file URI with a backslash|file:daily\\live?mode=ro|zz9" \
+	"a file URI after a space|  file://$s/alias|zz9" "a file URI before a space|file://$s/alias |zz9" \
+	"a relative SQLite URL|sqlite:///../../prod/db/app.db|zz9" "an absolute SQLite URL|sqlite:///$s/alias|zz9" \
+	"a relative SQLite URL with a query|sqlite:///chain?mode=ro|zz9" "a SQLite URL with a driver|sqlite+aiosqlite:///chain|zz9" \
+	"an encoded SQLite URL|sqlite3:%63hain|zz9" "a relative JDBC SQLite URL|jdbc:sqlite:../../alias|zz9" \
+	"a SQLite URL with a host and a relative path|sqlite://localhost/chain|zz9" \
+	"an absolute JDBC SQLite URL|jdbc:sqlite:$s/alias|zz9" "a JDBC SQLite file URI|JDBC:SQLite:file:chain?mode=ro|zz9" \
 	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
 	"a production database URL with a port|$tmpd|postgresql://u:pw@DB.example.invalid:5432/app?sslmode=require" \
 	"a production database URL with a port and no scheme|$tmpd|db.example.invalid:5432/app" "a production bucket|$tmpd|s3://prod-bucket/k"; do
@@ -506,6 +547,51 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	if [ $? = 1 ] && ! grep -q RAN "$s/out" && last "sandbox: refused" && grep -q 'Production data entry' "$s/err" &&
 		! grep -qF -e "$a" -e "$d" "$s/err"; then ok "sandbox-guard: refuses $name"; else bad "sandbox-guard: refuses $name"; fi
 done
+for case in "enters production from the physical directory|cwd|../away/../live|1" "enters production from the physical directory when it starts there|base/work|../away/../live|1" \
+	"enters production from the logical directory|cwd|../side|1" "stays safe from both directories|cwd|../away/../test|0"; do
+	IFS='|' read -r name dir a want <<<"$case"
+	(cd "$s/sg/$dir" && env PWD="$s/sg/$dir" APP_DATA="$a" DB_URL=zz9 bash "$sg" -- echo RAN) >"$s/out" 2>"$s/err"
+	code=$?
+	if [ "$want" = 1 ]; then ran='' end='sandbox: refused'; else ran=RAN end='sandbox: ok APP_DATA DB_URL'; fi
+	if [ "$code" = "$want" ] && [ "$(cat "$s/out")" = "$ran" ] && last "$end"; then
+		ok "sandbox-guard: exit $want when a relative path $name"
+	else bad "sandbox-guard: exit $want when a relative path $name"; fi
+done
+sgr APP_DATA="file://$s/safe/new%20file" DB_URL=zz9 bash "$sg" -- echo RAN
+if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
+	ok "sandbox-guard: passes a file URI through a safe symlink"
+else bad "sandbox-guard: passes a file URI through a safe symlink"; fi
+for a in "file:new.db?mode=rwc" "file://$s/sg/sub//../new" "sqlite:///new.db?mode=rwc" "sqlite:///$s/safe/new.db" \
+	"jdbc:sqlite:new.db" "jdbc:sqlite:file:new.db?mode=rwc" "sqlite://" "sqlite:///:memory:" \
+	"sqlite://new.db" "sqlite://localhost" "sqlite://localhost/" "sqlite://localhost$s/safe/new.db" "file:link/../../new "; do
+	sgr APP_DATA="$a" DB_URL=zz9 bash "$sg" -- echo RAN
+	if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
+		ok "sandbox-guard: passes a safe ${a##*"$s"}"
+	else bad "sandbox-guard: passes a safe ${a##*"$s"}"; fi
+done
+d=$s/sgdb
+mkdir -p "$d/work" "$d/prod/sub"
+ln -s ../prod/sub "$d/work/link"
+ln -s ../prod/live "$d/work/alias"
+python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("create table marker (id)"); c.execute("insert into marker values (73)"); c.commit()' "$d/prod/live"
+git init -q "$d/work" && git -C "$d/work" remote add origin .
+printf 'Sandbox env: APP_DATA\nProduction data: %s/prod/live\n' "$d" >"$d/work/AGENTS.md"
+git -C "$d/work" add -A && git -C "$d/work" commit -qm lists
+py='import os,sqlite3; u=os.environ["APP_DATA"].strip(); print(sqlite3.connect(u+"?mode=ro",uri=True).execute("select id from marker").fetchone()[0])'
+js='const p=new URL(process.env.APP_DATA).pathname; console.log(new (require("node:sqlite").DatabaseSync)(p,{readOnly:true}).prepare("select id from marker").get().id)'
+(cd "$d/work" && APP_DATA='file:link/../live ' bash "$sg" -- python3 -c "$py") >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused" &&
+	[ "$(cd "$d/work" && APP_DATA='file:link/../live ' python3 -c "$py")" = 73 ]; then
+	ok "sandbox-guard: refuses a trimmed file URI that SQLite opens through a symlink and .."
+else bad "sandbox-guard: refuses a trimmed file URI that SQLite opens through a symlink and .."; fi
+(cd "$d/work" && APP_DATA="sqlite://localhost$d/work/alias" bash "$sg" -- node --no-warnings -e "$js") >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+	ok "sandbox-guard: refuses a SQLite URL whose host Node drops"
+else bad "sandbox-guard: refuses a SQLite URL whose host Node drops"; fi
+sgr APP_DATA="daily/away/../test:db" DB_URL=zz9 bash "$sg" -- echo RAN
+if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
+	ok "sandbox-guard: passes .. and a colon when both paths are safe"
+else bad "sandbox-guard: passes .. and a colon when both paths are safe"; fi
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 1 ] && ! grep -q RAN "$s/out" && grep -qx 'sandbox: unset DB_URL' "$s/err" && last "sandbox: refused"; then
 	ok "sandbox-guard: refuses an unset var"
@@ -518,6 +604,26 @@ sgr APP_DATA="$tmpd/data" DB_URL="postgres://localhost/app_test" bash "$sg" -- s
 if [ $? = 7 ] && grep -qx RAN "$s/out" && grep -qx 'sandbox: ok APP_DATA DB_URL' "$s/err"; then
 	ok "sandbox-guard: runs the command on a temp dir and passes its exit code"
 else bad "sandbox-guard: runs the command on a temp dir and passes its exit code"; fi
+printf 'Sandbox env: APP_DATA\nProduction data: file://%s/%%61lias\n' "$s" >"$s/sg/AGENTS.md"
+save_lists
+sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+	ok "sandbox-guard: refuses a path declared through a file URI"
+else bad "sandbox-guard: refuses a path declared through a file URI"; fi
+printf 'Sandbox env: APP_DATA\nProduction data: file://%s/sg/sub/daily/away/../db:latest\n' "$s" >"$s/sg/AGENTS.md"
+save_lists
+sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+	ok "sandbox-guard: checks .. in a production file URI both ways"
+else bad "sandbox-guard: checks .. in a production file URI both ways"; fi
+for a in "file://$s/sg/sub//../chain" "file://$s/sg/sub//%2e%2e/chain" "file:chain?mode=ro"; do
+	printf 'Sandbox env: APP_DATA\nProduction data: %s\n' "$a" >"$s/sg/AGENTS.md"
+	save_lists
+	sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
+	if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+		ok "sandbox-guard: refuses a path declared as ${a##*"$s"}"
+	else bad "sandbox-guard: refuses a path declared as ${a##*"$s"}"; fi
+done
 rm "$s/sg/AGENTS.md"
 save_lists
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'

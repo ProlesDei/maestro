@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 
+merge_policy_key() (
+	set -o pipefail
+	{
+		printf '%s\0' "$1"
+		git rev-parse --absolute-git-dir && git remote -v
+	} | git hash-object --stdin
+)
+
 check_merge_policy() {
-	local principles rules rule marker
+	local principles rules rule marker key
+	key=$(merge_policy_key "${pr-}") || key=''
 	principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 	rules=$(bash "$principles/setting.sh" lines "$@" 'Merged by') || exit 9
 	while IFS= read -r rule; do
@@ -20,12 +29,14 @@ check_merge_policy() {
 		'Merged by:'*) die 9 'invalid Merged by rule' ;;
 		esac
 	done <<<"$rules"
-	maestro_checked_pr=${pr-}
+	maestro_checked_pr=$key
 }
 
 check_pr_merge() {
-	[[ ${maestro_checked_pr-} != "$1" ]] || return 0
-	local trusted branch oid view
+	local trusted branch oid view key
+	if [[ -n ${maestro_checked_pr-} ]] && key=$(merge_policy_key "$1") && [[ $key == "$maestro_checked_pr" ]]; then
+		return 0
+	fi
 	trusted=$(bash "$2/resolve-base.sh" --merge) || return 9
 	read -r branch oid _ <<<"$trusted"
 	view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository) || die 6 "couldn't read PR $1"

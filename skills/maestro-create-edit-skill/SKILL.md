@@ -6,7 +6,7 @@ argument-hint: "[what the skill should do, or its name]"
 
 # Create or edit a skill
 
-[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
+[Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default. Apply [project settings](../maestro-working-principles/SKILL.md#project-settings) to project work.
 
 A skill is a folder with a `SKILL.md`. A harness reads only `name` and `description` until a task matches, then loads the body. You hand back a skill that triggers when it should, and you never edit a `maestro-*` folder: those are copies of Maestro's, and the next copy replaces your change.
 

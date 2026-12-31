@@ -138,6 +138,41 @@ echo 'ok: proposed settings cannot change proof on a named or detached head'
 
 cd "$tmp/source"
 git switch -q integration
+(
+	git clone -q "$tmp/source" "$tmp/review"
+	cd "$tmp/review"
+	git switch -qc change
+	echo 'Parallel QA: yes' >AGENTS.md
+	git commit -qam change
+	mkdir "$tmp/bin"
+	cat >"$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$1 $2" in
+"api user") echo me ;;
+"api --paginate") echo '[]' ;;
+"pr view")
+	if [[ $* == *--jq* ]]; then git rev-parse HEAD
+	else jq -n --arg h "$(git rev-parse HEAD)" '{headRefOid:$h,headRefName:"change",baseRefName:"integration",isCrossRepository:false,state:"OPEN"}'
+	fi ;;
+*) exit 1 ;;
+esac
+GH
+	chmod +x "$tmp/bin/gh"
+	export PATH=$tmp/bin:$PATH TMPDIR=$tmp MAESTRO_GH_MODE=graphql
+	for caps in '8 1' '1 8'; do
+		printf 'Parallel QA: no\nRound cap: %s\n' "${caps% *}" >"$tmp/source/AGENTS.md"
+		printf -- '- `Round cap:` %s\n' "${caps#* }" >"$tmp/source/CLAUDE.md"
+		git -C "$tmp/source" add AGENTS.md CLAUDE.md
+		git -C "$tmp/source" commit -qm notes
+		bash "$skills/maestro-code-review/scripts/review-prep.sh" 1 >"$tmp/out"
+		grep -qx round_cap=1 "$tmp/out" || fail "wrong round cap for $caps"
+	done
+	echo 'ok: review uses the lower round cap in both file orders'
+	rc=0
+	bash "$skills/maestro-qa-lead/scripts/qa-gate.sh" 1 "$(git rev-parse HEAD)" no >"$tmp/out" || rc=$?
+	[[ $rc == 3 ]] && grep -q '^qa_start=wait:' "$tmp/out" || fail 'checkout enabled parallel QA'
+	echo 'ok: checkout notes cannot enable parallel QA without settings'
+)
 mkdir .maestro
 for state in unfetched stale; do
 	printf 'Settings format: 2\nTests per change: required\nBanned: %s\n' "$state" >"$conf"
