@@ -43,6 +43,10 @@ export REAL_GIT
 REAL_GIT="$(command -v git)"
 cat >"$tmp/bin/git" <<'GIT'
 #!/usr/bin/env bash
+if [[ $1 == ls-remote && ${*: -1} == refs/heads/dev && -n ${STALE-} ]]; then
+	printf '%s\t%s\n' "$STALE" "${*: -1}"
+	exit 0
+fi
 if [[ $1 == fetch && -f $HOME/retries ]]; then
 	n=$(cat "$HOME/retries")
 	if ((n > 0)); then echo "$((n-1))" >"$HOME/retries"; exit 1; fi
@@ -59,7 +63,9 @@ touch "$HOME/called"
 case "$1 $2" in
 'pr merge') touch "$HOME/merged" ;;
 'pr view')
-	if [[ -n ${FORGE-} ]]; then
+	if [[ ${GH_REPO-} == team/unrelated ]]; then
+		echo MERGED
+	elif [[ -n ${FORGE-} ]]; then
 		if [[ $GH_REPO == "team/$EXPECTED" && $GH_HOST == "$FORGE" ]]; then echo OPEN; else echo MERGED; fi
 	else
 		jq -n --arg base "$BASE" --arg head "$HEAD_SHA" '{state:"OPEN",baseRefName:$base,headRefOid:$head,isCrossRepository:false}'
@@ -75,6 +81,13 @@ BASE=dev expect 8 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
 grep -q 'Merged by: outside' "$tmp/err"
 [[ ! -e $tmp/merged ]]
 echo 'ok: QA refuses the wrong base and respects the outside merger on dev'
+old=$(git rev-parse "$dev^")
+BASE=dev STALE=$old expect 8 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$old"
+grep -q 'Merged by: outside' "$tmp/err"
+BASE=dev STALE=$old HEAD_SHA=$dev expect 3 bash "$qa/merge-reviewed.sh" 21 "$dev" dev "$old"
+grep -Fq "$dev changes $conf" "$tmp/err"
+[[ ! -e $tmp/merged ]]
+echo 'ok: QA uses the resolved commit for merge rules and changed files'
 expect 3 bash "$wp/sync-main.sh" dev
 grep -q stable-only "$tmp/err"
 [[ $(git rev-parse HEAD) == "$stable" ]]
@@ -109,14 +122,24 @@ if grep -Fq "$APP_DATA" "$tmp/err"; then exit 1; fi
 grep -qx 'sandbox: refused' "$tmp/err"
 echo 'ok: shared production entries block the command without exposing values'
 
-git remote add upstream .
-FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
-export FORGE GH_HOST="$FORGE" EXPECTED=origin
 rm -f "$tmp/called"
 ev=.git/maestro/evidence/pr-21
 mkdir -p "$ev"
 touch -t 200001010000 "$ev"
 prune=$skills/maestro-prune/scripts/prune-safe.sh
+for mirror in "$tmp/source" "file://$tmp/source"; do
+	git remote set-url origin "$mirror"
+	GH_REPO=team/unrelated expect 7 bash "$prune"
+	GH_REPO=team/unrelated expect 7 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+	[[ ! -e $tmp/called && -d $ev ]]
+done
+echo 'ok: local and file mirrors refuse GH_REPO before pruning or merging'
+
+git remote add upstream .
+expect 7 bash "$prune"
+[[ ! -e $tmp/called && -d $ev ]]
+FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
+export FORGE GH_HOST="$FORGE" EXPECTED=origin
 GH_REPO=team/upstream expect 7 bash "$qa/merge-gate.sh" 21
 GH_REPO=team/upstream expect 7 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
 GH_REPO=team/upstream expect 7 bash "$prune"

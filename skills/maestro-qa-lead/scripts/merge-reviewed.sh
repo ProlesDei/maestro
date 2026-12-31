@@ -38,15 +38,17 @@ check_pr() {
 fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
 view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "not merged: gh couldn't read PR $pr"
 check_pr OPEN
-remote=$(git ls-remote origin "refs/heads/$base" 2>/dev/null) || die 6 "not merged: git ls-remote origin failed"
-remote=${remote%%$'\t'*}
-[[ -n $remote ]] || die 3 "base $base moved since QA pass: gone"
+git ls-remote --exit-code origin "refs/heads/$base" >/dev/null 2>&1 || {
+	[[ $? != 2 ]] || die 3 "base $base moved since QA pass: gone"
+	die 6 "not merged: git ls-remote origin failed"
+}
 principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
-trusted=$(bash "$principles/resolve-base.sh") || die 9 'no trusted base branch, no Post-release check'
+trusted=$(bash "$principles/resolve-base.sh" --merge) || die 9 'no trusted base branch, no Post-release check'
 [[ ${trusted%% *} == "$base" ]] || die 1 "action=refuse: $base isn't the project's base branch; ${trusted%% *} is"
+read -r _ remote _ <<<"$trusted"
 if [[ $remote != "$tested_base" ]]; then
 	gd() { git -c diff.relative=false -c diff.external= diff --no-ext-diff --no-renames --name-only "$@" 2>/dev/null; }
-	git fetch -q origin "$remote" 2>/dev/null && git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
+	git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
 		ours=$(gd "$tested_base...$head") && theirs=$(gd "$tested_base" "$remote") ||
 		die 3 "base $base moved since QA pass: $remote, and git couldn't compare it"
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
