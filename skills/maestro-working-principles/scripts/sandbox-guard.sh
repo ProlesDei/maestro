@@ -193,10 +193,12 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 	starts=()
 	if file_uri "$1"; then
 		case ${1#*:} in /*) ;; *) readings=("$1") ;; esac
-		uri_path "$1"
-		decode || return 1
-		readings+=("$p")
 		clean "$1"
+		for p in "$1" "$u"; do
+			uri_path "$p"
+			decode || return 1
+			readings+=("$p")
+		done
 		p=${u//"$slash"//}
 		uri_path "$p"
 		urls=("/${p#/}")
@@ -259,16 +261,19 @@ overlaps() { # one path equals the other or sits inside it
 }
 
 reaches() {
-	local u path
+	local u path rest='' base
 	if value_path "$1" && overlaps "$1" "$2"; then return 0; fi
 	clean "$1"
 	[[ $u =~ ^([Jj][Dd][Bb][Cc]:)?[Ss][Qq][Ll][Ii][Tt][Ee][A-Za-z0-9+._-]*: ]] || return 1
 	u=${u#"${BASH_REMATCH[0]}"}
 	u=${u%%\?*}
-	u=${u#"${u%%[!/]*}"}
-	case $u in '' | :memory:) return 1 ;; esac
-	for path in "$u" "/$u" "file:$u" "file:/$u"; do
-		if overlaps "$path" "$2"; then return 0; fi
+	case $u in //[!/]*/*) rest=${u#//}; rest=${rest#*/} ;; esac
+	for base in "$u" "$rest"; do
+		base=${base#"${base%%[!/]*}"}
+		case $base in '' | :memory:) continue ;; esac
+		for path in "$base" "/$base" "file:$base" "file:/$base"; do
+			if overlaps "$path" "$2"; then return 0; fi
+		done
 	done
 	return 1
 }

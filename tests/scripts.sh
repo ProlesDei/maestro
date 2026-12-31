@@ -536,6 +536,7 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	"a relative SQLite URL|sqlite:///../../prod/db/app.db|zz9" "an absolute SQLite URL|sqlite:///$s/alias|zz9" \
 	"a relative SQLite URL with a query|sqlite:///chain?mode=ro|zz9" "a SQLite URL with a driver|sqlite+aiosqlite:///chain|zz9" \
 	"an encoded SQLite URL|sqlite3:%63hain|zz9" "a relative JDBC SQLite URL|jdbc:sqlite:../../alias|zz9" \
+	"a SQLite URL with a host and a relative path|sqlite://localhost/chain|zz9" \
 	"an absolute JDBC SQLite URL|jdbc:sqlite:$s/alias|zz9" "a JDBC SQLite file URI|JDBC:SQLite:file:chain?mode=ro|zz9" \
 	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
 	"a production database URL with a port|$tmpd|postgresql://u:pw@DB.example.invalid:5432/app?sslmode=require" \
@@ -560,12 +561,32 @@ if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; th
 	ok "sandbox-guard: passes a file URI through a safe symlink"
 else bad "sandbox-guard: passes a file URI through a safe symlink"; fi
 for a in "file:new.db?mode=rwc" "file://$s/sg/sub//../new" "sqlite:///new.db?mode=rwc" "sqlite:///$s/safe/new.db" \
-	"jdbc:sqlite:new.db" "jdbc:sqlite:file:new.db?mode=rwc" "sqlite://" "sqlite:///:memory:"; do
+	"jdbc:sqlite:new.db" "jdbc:sqlite:file:new.db?mode=rwc" "sqlite://" "sqlite:///:memory:" \
+	"sqlite://new.db" "sqlite://localhost" "sqlite://localhost/" "sqlite://localhost$s/safe/new.db" "file:link/../../new "; do
 	sgr APP_DATA="$a" DB_URL=zz9 bash "$sg" -- echo RAN
 	if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 		ok "sandbox-guard: passes a safe ${a##*"$s"}"
 	else bad "sandbox-guard: passes a safe ${a##*"$s"}"; fi
 done
+d=$s/sgdb
+mkdir -p "$d/work" "$d/prod/sub"
+ln -s ../prod/sub "$d/work/link"
+ln -s ../prod/live "$d/work/alias"
+python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("create table marker (id)"); c.execute("insert into marker values (73)"); c.commit()' "$d/prod/live"
+git init -q "$d/work" && git -C "$d/work" remote add origin .
+printf 'Sandbox env: APP_DATA\nProduction data: %s/prod/live\n' "$d" >"$d/work/AGENTS.md"
+git -C "$d/work" add -A && git -C "$d/work" commit -qm lists
+py='import os,sqlite3; u=os.environ["APP_DATA"].strip(); print(sqlite3.connect(u+"?mode=ro",uri=True).execute("select id from marker").fetchone()[0])'
+js='const p=new URL(process.env.APP_DATA).pathname; console.log(new (require("node:sqlite").DatabaseSync)(p,{readOnly:true}).prepare("select id from marker").get().id)'
+(cd "$d/work" && APP_DATA='file:link/../live ' bash "$sg" -- python3 -c "$py") >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused" &&
+	[ "$(cd "$d/work" && APP_DATA='file:link/../live ' python3 -c "$py")" = 73 ]; then
+	ok "sandbox-guard: refuses a trimmed file URI that SQLite opens through a symlink and .."
+else bad "sandbox-guard: refuses a trimmed file URI that SQLite opens through a symlink and .."; fi
+(cd "$d/work" && APP_DATA="sqlite://localhost$d/work/alias" bash "$sg" -- node --no-warnings -e "$js") >"$s/out" 2>"$s/err"
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+	ok "sandbox-guard: refuses a SQLite URL whose host Node drops"
+else bad "sandbox-guard: refuses a SQLite URL whose host Node drops"; fi
 sgr APP_DATA="daily/away/../test:db" DB_URL=zz9 bash "$sg" -- echo RAN
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 	ok "sandbox-guard: passes .. and a colon when both paths are safe"
