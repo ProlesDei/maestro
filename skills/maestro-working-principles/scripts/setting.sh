@@ -143,7 +143,7 @@ fi
 
 # One record per line: "value<tab>key<tab>line number<tab>value", or
 # "bad<tab>;keys it may touch;<tab><tab>message".
-parse='
+parse="$base_decode"'
 	BEGIN {
 		n = split(legacy ";" project, name, ";")
 		for (i = 1; i <= n; i++) known[name[i]] = 1
@@ -194,11 +194,7 @@ parse='
 			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k (k == "Check" ? ", use one Check line per command" : ""))
 			else if ((k in seen) && !(k in list)) bad(";" k ";", NR, k " is already set on line " seen[k])
 			else {
-				if (k == "Base branch") {
-					gsub(/\\x27/, "\047", v)
-					gsub(/\\x22/, "\042", v)
-					gsub(/\\x60/, "\140", v)
-				}
+				if (k == "Base branch") v = decode_base(v)
 				out = out "value\t" k "\t" NR "\t" v "\n"
 			}
 			if (!(k in seen)) seen[k] = NR

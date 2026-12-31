@@ -196,19 +196,28 @@ fetch_tip() {
 	git symbolic-ref -q "refs/remotes/$base_remote/$1" >/dev/null 2>&1 && base_fail "$base_remote/$1 is a symbolic ref"
 	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" \
 		"+refs/heads/$1:refs/remotes/$base_remote/$1" >/dev/null 2>&1 </dev/null ||
-		base_fail "can't fetch $base_remote/$1 to read its settings; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
+		base_fail "can't fetch $base_remote/$1; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
 }
 
 emit_base() {
-	local branch=$1 source=$2 suffix=${3-} oid=$default_oid
+	local branch=$1 source=$2 suffix=${3-} oid=$default_oid repair
+	if [ -n "$unconfirmed" ]; then
+		repair=$(merged_base) || repair=''
+		[[ -n $repair && "$unconfirmed " == *" $repair "* ]] ||
+			base_fail "$base_remote/$default doesn't confirm a base; add a Base branch: line naming one of$unconfirmed"
+	fi
 	[ -z "$given" ] || [ "$given" = "$branch" ] ||
 		base_fail "$given isn't the project's base branch; $branch is"
 	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
 	if [ -n "$pin" ]; then
 		if [ "$branch" != "$default" ]; then
-			[ "$pin" = --rules ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
+			[ "$pin" != --sandbox ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
 				base_fail "no $base_remote/$branch to read; run git fetch $base_remote $branch:refs/remotes/$base_remote/$branch"
-			fetch_tip "$branch"
+			if ! (fetch_tip "$branch"); then
+				[ "$pin" = --preflight ] || exit 9
+				echo "$branch -"
+				return 0
+			fi
 			oid=$(tip_of "$branch")
 		fi
 		[ -n "$oid" ] || base_fail "no $base_remote/$branch to read"
@@ -218,6 +227,85 @@ emit_base() {
 	elif [ -n "$suffix" ]; then
 		echo "$branch $source"
 	fi
+}
+
+base_decode='
+	function decode_base(v) {
+		gsub(/\\x27/, "\047", v)
+		gsub(/\\x22/, "\042", v)
+		gsub(/\\x60/, "\140", v)
+		return v
+	}
+'
+
+declaration_tips() (
+	set -o pipefail
+	local refs
+	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote" |
+		awk -v skip="$default_oid" 'NF == 2 && $1 != skip {print $1, $2}') || return 1
+	[ -n "$refs" ] || return 0
+	awk -v conf="$conf" '!seen[$1]++ {
+		print $1 ":" conf
+		print $1 ":AGENTS.md"
+		print $1 ":CLAUDE.md"
+	}' <<<"$refs" |
+		git cat-file --follow-symlinks --batch-check |
+		awk '$2 == "blob" && $1 ~ /^[0-9a-f]+$/ && !seen[$1]++ {print $1}' |
+		git cat-file --batch |
+		LC_ALL=C awk "$base_decode"'
+			NR == FNR { tip[$2] = $1; next }
+			{ gsub(/[\140\r]/, "") }
+			sub(/^[ \t]*[-*]?[ \t]*Base branch[ \t]*:[ \t]*/, "") {
+				branch = decode_base($1)
+				if (branch in tip) {
+					print tip[branch], branch
+					delete tip[branch]
+				}
+			}' <(printf '%s\n' "$refs") -
+)
+
+merged_base() {
+	local tree
+	git cat-file -e "$merge_head^{commit}" 2>/dev/null ||
+		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= \
+			"$base_remote" "$merge_head" >/dev/null 2>&1 </dev/null || return 1
+	tree=$(git merge-tree --write-tree "$default_oid" "$merge_head" 2>/dev/null) || return 1
+	declared "$tree:"
+	[ -z "$broken" ] && printf '%s\n' "$base"
+}
+
+require_confirmation() {
+	if [ -n "$merge_head" ] && [ "$merge_target" = "$default" ]; then
+		[[ "$unconfirmed " == *" $base "* ]] || unconfirmed="$unconfirmed $base"
+		return 0
+	fi
+	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
+}
+
+check_fetched_bases() {
+	local oid branch base by broken text tips remote
+	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	while read -r oid branch; do
+		[ -n "$oid" ] || continue
+		declared "$oid:"
+		[ "$base" = "$branch" ] || continue
+		if has "$default_oid" && { [ -n "$broken" ] || on_base "$branch"; }; then continue; fi
+		remote=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" "refs/heads/$branch" 2>/dev/null </dev/null) ||
+			base_fail "can't verify $base_remote/$branch; run git fetch --prune $base_remote and retry"
+		[ -n "$remote" ] || continue
+		if [ "${remote%%[[:space:]]*}" != "$oid" ]; then
+			fetch_tip "$branch"
+			declared "$(tip_of "$branch"):"
+			[ "$base" = "$branch" ] || continue
+		fi
+		require_confirmation "$base_remote/$branch"
+	done <<<"$tips"
+}
+
+checkout_warning_only() {
+	has "$default_oid" || return 1
+	on_base "$base" && return 0
+	[ "$by" != "$conf" ] && ! git -C "$mainwt" ls-files --error-unmatch -- "$by" >/dev/null 2>&1
 }
 
 # With a settings file in use, prints the base and returns 0; else returns 1.
@@ -241,16 +329,24 @@ settings_base() {
 			base_fail "$base_remote/$default's $hidden may hide its base branch"
 		fi
 		trusted=$default trusted_by=default
+	elif [ "$given" = "$default" ]; then
+		trusted=$default trusted_by=default
 	else
 		trusted=$default trusted_by=default
 		declared "$mainwt/"
-		why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
-		if [ -z "$base" ] && [ "$broken" = "$conf" ] && { ! on_base "$default" || ! has "$tip"; }; then
-			base='?'
-			has "$tip" || why="the main checkout's $conf may hide its base branch"
-		fi
+		why=''
 		if [ -n "$base" ] && [ "$base" != "$default" ]; then
-			has "$tip" || base_fail "$why"
+			if checkout_warning_only; then
+				why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
+			else
+				require_confirmation "the main checkout"
+			fi
+		elif [ -z "$base" ] && [ "$broken" = "$conf" ]; then
+			has "$tip" || base_fail "the main checkout's $conf may hide its base branch"
+			on_base "$default" || why="$base_remote/$default doesn't confirm the main checkout's broken $conf"
+		fi
+		check_fetched_bases
+		if [ -n "$why" ]; then
 			echo "base-branch: using $base_remote/$default's $conf: $why" >&2
 			trusted_by=unconfirmed
 		fi
@@ -260,10 +356,12 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
+	local merge_head='' merge_target='' unconfirmed=''
 	case ${1-} in
 	--settings) only=1 ;;
+	--merge) merge_head=$2 merge_target=$3 ;;
 	--onboard) default=$2 default_oid=$3 ;;
-	--sandbox | --rules) pin=$1 ;;
+	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;
 	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
@@ -276,15 +374,25 @@ resolve_base() {
 		see_default
 	fi
 	! settings_base || return 0
-	[ -z "$only" ] || return 0
 	if notes_base "$default_oid:"; then
+		[ -z "$only" ] || return 0
 		by=$mainwt/${by##*:}
 		valid_notes
+	elif [ "$given" = "$default" ]; then
+		base=$default by=default
 	else
+		check_fetched_bases
+		if notes_base "$mainwt/" && valid_branch "$base" && [ "$base" != "$default" ] && ! on_base "$base"; then
+			by=${by##*/}
+			require_confirmation "the main checkout"
+		fi
+		[ -z "$only" ] || return 0
 		base=$default by=default
 	fi
 	emit_base "$base" "${by##*/}"
 }
+
+check_base_confirmation() ( resolve_base >/dev/null )
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
