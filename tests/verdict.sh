@@ -28,6 +28,9 @@ case "$1 $2" in
 "pr merge") jq '.state = "MERGED" | .mergeCommit = {oid: "'"$(printf m%.0s {1..40} | tr m e)"'"}' "$d/pr.json" >"$d/x" && mv "$d/x" "$d/pr.json" ;;
 api*)
 	for a; do case $a in body=@*) cp "${a#body=@}" "$d/posted" ;; esac; done
+	if [ -f "$d/posted" ] && [ -f "$d/lose-worktree" ]; then
+		mv "$d/../nogit/.git" "$d/saved-git" || exit 1
+	fi
 	jq -r "$jqf" <<<'{"id":4242}' ;;
 *) exit 1 ;;
 esac
@@ -121,7 +124,12 @@ if run bash "$post" 7 "$H" "$s/note"; [ $? = 1 ] && ! posted && ! grep -q 'stats
 	ok "post: a refusal keeps exit 1 and no stats warning"
 else bad "post: a refusal keeps exit 1"; fi
 mkdir "$s/nogit" && pr "$H" && echo "$go" >"$s/note"
-if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err" && posted && [ ! -s "$s/err" ]; then
+(cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err"
+if [ $? = 10 ] && ! posted && [ ! -s "$s/gh/calls" ] && grep -q 'worktree' "$s/err" && ! grep -q 'stats row' "$s/err"; then
+	ok "post: refuses outside a worktree before gh without a stats warning"
+else bad "post: no worktree must stop the post"; fi
+git init -q "$s/nogit" && touch "$s/gh/lose-worktree"
+if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err" && posted && [ -d "$s/gh/saved-git" ] && [ ! -s "$s/err" ]; then
 	ok "post: no stats warning outside a git repo"
 else bad "post: no stats warning outside a git repo"; fi
 
