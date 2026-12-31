@@ -188,13 +188,12 @@ same_host() { # the value names the entry's host, and its path or one under it
 		}'
 }
 
-bad=
-for name in ${vars[@]+"${vars[@]}"}; do
-	eval "val=\${$name-}"
+check_value() {
+	local name=$1 val=$2 k entry hit
 	if [ -z "$val" ]; then
 		say "unset $name"
 		bad=1
-		continue
+		return
 	fi
 	k=0
 	for entry in "${prod[@]}"; do
@@ -210,11 +209,20 @@ for name in ${vars[@]+"${vars[@]}"}; do
 			bad=1
 		fi
 	done
-done
-if [ -n "$bad" ]; then
-	say refused
-	exit 1
-fi
+}
+
+check_values() {
+	local bad=
+	while [ "$#" -gt 0 ]; do
+		check_value "$1" "${!1-}"
+		shift
+	done
+	if [ -n "$bad" ]; then
+		say refused
+		exit 1
+	fi
+}
+check_values ${vars[@]+"${vars[@]}"}
 if [ "$declared" = 'Production data' ] || [ "$declared" = 'Sandbox env' ]; then
 	say "no '$declared:' line in .maestro/project.conf or the base branch's agent notes"
 	say undeclared

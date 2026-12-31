@@ -166,6 +166,19 @@ APP_DATA="$tmp/data dir" expect 1 bash "$wp/sandbox-guard.sh" -- touch "$tmp/ran
 [[ ! -e $tmp/ran ]]
 echo 'ok: shared entries ignore surrounding spaces and tabs and keep internal spaces'
 
+(
+	export APP_DATA="$tmp/safe" entry="$tmp/safe" name=original val=original k=original hit=original
+	printf 'Sandbox env: entry name val k hit\nProduction data: none\n' >"$tmp/notes"
+	expect 0 bash "$wp/sandbox-guard.sh" --notes "$tmp/notes" -- bash -c '
+		[[ $entry == "$APP_DATA" && $name == original && $val == original && $k == original && $hit == original ]]
+	'
+	expect 0 bash "$wp/sandbox-guard.sh" APP_DATA entry -- bash -c '[[ $entry == "$APP_DATA" ]]'
+	entry="$tmp/data" expect 1 bash "$wp/sandbox-guard.sh" APP_DATA entry -- touch "$tmp/ran"
+	grep -q 'refused entry: matches Production data entry' "$tmp/err"
+	[[ ! -e $tmp/ran ]]
+)
+echo 'ok: sandbox validation preserves child variables and checks the original entry in any position'
+
 for dir in "$tmp/.config/maestro" "$tmp/.config"; do
 	chmod 000 "$dir"
 	rc=0
@@ -214,8 +227,14 @@ for mirror in "$tmp/source" "file://$tmp/source"; do
 	GH_REPO=team/unrelated git_only
 	GH_REPO=team/unrelated repo_conflict "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
 	[[ ! -e $tmp/called && -d $ev ]]
+	git remote set-url --push origin "https://${tmp##*/}/team/unrelated.git"
+	MAESTRO_GH_MODE=auto expect 10 bash "$wp/pr.sh" merge 21 --merge
+	expect 10 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+	[[ ! -e $tmp/called && ! -e $tmp/merged ]]
+	git config --unset-all remote.origin.pushurl
 done
 echo 'ok: local and file mirrors refuse GH_REPO before pruning or merging'
+echo 'ok: local fetch and different push URLs stop merges before gh'
 
 (
 	printf '#!/bin/sh\nexec git upload-pack "$HOME/source"\n' >"$tmp/bin/local-upload"
