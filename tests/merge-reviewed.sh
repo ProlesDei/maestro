@@ -19,6 +19,9 @@ if [[ $* != "$want" ]]; then
 fi
 cat "$fixture/$n.out"
 if [[ -f $fixture/$n.mark ]]; then touch "$HOME/marker"; fi
+if [[ -f $fixture/$n.base ]]; then
+    git --git-dir="$fixture/../origin" update-ref refs/heads/base "$(cat "$fixture/$n.base")"
+fi
 exit "$(cat "$fixture/$n.rc")"
 STUB
 chmod +x "$tmp/bin/gh"
@@ -387,3 +390,38 @@ unset MAESTRO_GH_MODE
 policy 'base notes alone stop QA before any merge call' '' '- Merged by: outside'
 printf 'Merged by: qa\n' >AGENTS.md
 check 8 '' 'Merged by: outside'
+
+policy 'allow QA' qa
+allowed=$(git rev-parse HEAD)
+policy 'outside only' outside
+outside=$(git rev-parse HEAD)
+helper="$scripts/../../maestro-working-principles/scripts/pr.sh"
+for mode in graphql rest; do
+    export MAESTRO_GH_MODE=$mode
+    reset_fixture "$mode merge-reviewed refuses a new outside rule during the final PR read" "$allowed"
+    retarget_view base
+    retarget_view base
+    echo "$outside" > "$fixture/$steps.base"
+    check 8 '' 'Merged by: outside'
+
+    reset_fixture "$mode merge-gate refuses a new outside rule during the final PR read" "$allowed"
+    view='pr view 1 --json state,headRefOid,baseRefName,isCrossRepository,mergeCommit'
+    retarget_view base
+    reply 'api user --jq .login' reviewer
+    reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
+    retarget_view base
+    echo "$outside" > "$fixture/$steps.base"
+    verify 8 '' 'Merged by: outside' "$scripts/merge-gate.sh" 1
+
+    reset_fixture "$mode pr.sh refuses a new outside rule during the PR read" "$allowed"
+    view='pr view 1 --json state,baseRefName,isCrossRepository'
+    retarget_view base
+    echo "$outside" > "$fixture/$steps.base"
+    verify 8 '' 'Merged by: outside' "$helper" merge 1 --merge --match-head-commit "$H"
+    view="pr view 1 --json $fields"
+done
+reset_fixture 'REST refuses a new outside rule during the final branch lookup' "$allowed"
+retarget_view base
+retarget_view base
+echo "$outside" > "$fixture/$steps.base"
+verify 8 '' 'Merged by: outside' "$helper" merge 1 --merge --delete-branch --match-head-commit "$H"
