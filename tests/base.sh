@@ -939,7 +939,7 @@ post_release_stays_pinned() {
 	rm -f "$FX/curl"
 	ln -sf gone.conf "$s/m/.maestro/project.conf"
 	save link
-	r bash -c "$asks" _ "$qa/post-release.sh" "trunk $(m rev-parse HEAD) settings"
+	r bash -c 'source "$1" && post_release_report "$(post_release_url "$2")"' _ "$qa/post-release.sh" "trunk $(m rev-parse HEAD) settings"
 	t "a dangling settings link asks no URL" [ ! -e "$FX/curl" ]
 	repo 'Base branch: development' '' trunk
 	rm -f "$FX/curl"
@@ -1024,13 +1024,6 @@ broken_settings_links() {
 			r bash $c
 			t "$(basename "${c%% *}") refuses a link to $link on the base trunk names" no_base "'s .maestro/project.conf"
 		done
-		repo '' ''
-		m checkout -q trunk
-		echo 'Base branch: trunk' >"$s/m/CLAUDE.md"
-		mkdir -p "$s/m/.maestro"
-		ln -s "$link" "$s/m/.maestro/project.conf"
-		m branch maestro/x development
-		dead_settings "an untracked link to $link"
 	done
 }
 safety_notes_add_up() {
@@ -1123,15 +1116,13 @@ clones_that_hide_a_base() {
 	git clone -q "file://$s/o.git" "$s/peer"
 	git -C "$s/peer" commit -q --allow-empty -m peer
 	git -C "$s/peer" push -q origin HEAD:refs/heads/maestro/peer
-	r bash "$wp/resolve-base.sh"
-	t "a full clone fetches a new branch and goes on" eval 'line "trunk default" && [ ! -s "$s/err" ]'
-	git -C "$s/peer" checkout -q development
-	echo 'Base branch: development' >"$s/peer/AGENTS.md"
-	git -C "$s/peer" add AGENTS.md
-	git -C "$s/peer" commit -qm integration
-	git -C "$s/peer" push -q origin development
-	r bash "$wp/resolve-base.sh"
-	t "a full clone sees a base named since its last fetch" unconfirmed_base
+	m tag local-only
+	m config fetch.prune true
+	m config fetch.pruneTags true
+	for c in "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
+		r bash $c
+		t "$(basename "${c%% *}") goes on past a new branch and keeps local tags" eval '[ "$rc" = 0 ] && [ "$(m tag)" = local-only ]'
+	done
 	repo 'Base branch: trunk' '' development
 	rm -rf "$s/m"
 	git clone -q --depth 1 "file://$s/o.git" "$s/m"

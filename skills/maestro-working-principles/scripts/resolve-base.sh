@@ -56,7 +56,6 @@ case $base_remote in
 esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
-dead_link() { [ -L "$1" ] && [ ! -e "$1" ]; }
 one_remote() { [ -z "$base_ambiguous" ] || base_fail 'multiple remotes and no origin; name the project remote origin'; }
 
 # at <"<commit>:" | "<folder>/"> <path>: text is the file's there, a link
@@ -68,7 +67,6 @@ at() {
 	case $1 in
 	: | /) return 1 ;;
 	*/)
-		[ "$2" != "$conf" ] || ! dead_link "$1$2" || return 2
 		[ -f "$1$2" ] || return 1
 		text=$(LC_ALL=C tr -d '\r' <"$1$2") || return 2
 		return 0 ;;
@@ -125,7 +123,10 @@ noted() {
 			gsub(/\r/, "", v)
 			sub(/[ \t]+$/, "", v)
 			n = length(shut)
-			if (n && substr(v, 1, n) == shut) v = substr(v, n + 1)
+			if (n && substr(v, 1, n) == shut) {
+				v = substr(v, n + 1)
+				if (key == "Base branch" && shut ~ /_/ && v ~ /^[^ \t]/) next
+			}
 			else if (n && length(v) > n && substr(v, length(v) - n + 1) == shut) v = substr(v, 1, length(v) - n)
 			sub(/^[ \t]+/, "", v)
 			while (v ~ /^[*].*[*]$/) v = substr(v, 2, length(v) - 2)
@@ -180,7 +181,7 @@ has() { [ -n "$1" ] && git rev-parse -q --verify "$1:$conf" >/dev/null 2>&1; }
 in_use() {
 	local tree
 	[ -n "$mainwt" ] || return 1
-	[ ! -f "$mainwt/$conf" ] && ! dead_link "$mainwt/$conf" || return 0
+	[ ! -f "$mainwt/$conf" ] || return 0
 	while IFS= read -r tree; do
 		[ -n "$tree" ] || continue
 		! git rev-parse -q --verify "$tree:${conf##*/}" >/dev/null 2>&1 || return 0
@@ -206,6 +207,10 @@ ask_default() {
 			valid_branch "$default" && return 0
 	fi
 	return 1
+}
+full_clone() {
+	case $'\n'$(git config --get-all "remote.$base_remote.fetch") in *$'\n^'*) return 1 ;; esac
+	fetches_all && [ "$(git rev-parse --is-shallow-repository)" = false ]
 }
 fetches_all() {
 	case $(git config --get-all "remote.$base_remote.fetch") in
@@ -370,20 +375,15 @@ require_confirmation() {
 }
 
 check_fetched_bases() {
-	local oid branch base by broken text refs tips remote other attempt
+	local oid branch base by broken text refs tips remote other=''
 	local fix="run git remote set-branches $base_remote '*' && git fetch $base_remote, or add 'Base branch: $default' to AGENTS.md on $base_remote/$default"
-	for attempt in 1 2 3; do
-		if refs=$(branch_tips); then
-			other=$(awk 'NF { print $1 }' <<<"$refs" | git cat-file --batch-check 2>/dev/null | awk '$2 == "missing"')
-		else
-			other=missing refs=$(branch_tips --fetched) ||
-				base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
-			break
-		fi
-		[ -n "$other" ] && [ "$attempt" != 3 ] && [ -z "${allowed+x}" ] && fetches_all &&
-			[ "$(git rev-parse --is-shallow-repository)" = false ] || break
-		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" >/dev/null 2>&1 </dev/null || :
-	done
+	if { [ -n "${allowed+x}" ] || ! full_clone; } && refs=$(branch_tips); then
+		other=$(awk 'NF { print $1 }' <<<"$refs" | git cat-file --batch-check 2>/dev/null | awk '$2 == "missing"')
+	else
+		[ -z "${allowed+x}" ] && full_clone || other=missing
+		refs=$(branch_tips --fetched) ||
+			base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	fi
 	if [ -n "$other" ]; then
 		other="this clone lacks some $base_remote branches, and one may name another base; $fix"
 	elif unreadable "$refs"; then
@@ -449,7 +449,6 @@ settings_base() {
 	elif [ "$given" = "$default" ]; then
 		trusted=$default trusted_by=default
 	else
-		has "$tip" || ! dead_link "$mainwt/$conf" || base_fail "the main checkout's $conf may hide its base branch"
 		trusted=$default trusted_by=default
 		declared "$mainwt/"
 		why=''
