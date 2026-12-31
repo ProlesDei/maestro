@@ -17,6 +17,7 @@ if [[ $* != "$want" ]]; then
     echo "expected gh $want, got gh $*" >> "$fixture/error"
     exit 99
 fi
+[[ ! -f $fixture/$n.run ]] || bash "$fixture/$n.run" >&2
 cat "$fixture/$n.out"
 if [[ -f $fixture/$n.mark ]]; then touch "$HOME/marker"; fi
 exit "$(cat "$fixture/$n.rc")"
@@ -359,3 +360,191 @@ unset MAESTRO_GH_MODE
 policy 'base notes alone stop QA before any merge call' '' '- Merged by: outside'
 printf 'Merged by: qa\n' >AGENTS.md
 check 8 '' 'Merged by: outside'
+
+# conflict <name> <default settings> <default AGENTS.md> <default CLAUDE.md> [<dev settings>]
+# The PR targets dev when dev settings are given, else the default branch.
+conflict() {
+    local tip
+    git checkout -qf --detach "$G"
+    write_rules "$2" "$3" "$4"
+    default_tip=$(git rev-parse HEAD) target=base
+    tip=$default_tip
+    if [[ $# -gt 4 ]]; then
+        target=dev
+        git checkout -qf --detach "$G"
+        write_rules "$5" '' ''
+        tip=$(git rev-parse HEAD)
+    fi
+    tested=$tip
+    git merge -q --no-ff "$H" -m merged
+    result=$(git rev-parse HEAD)
+    git checkout -qf --detach "$G"
+    git push -qf origin "$default_tip:refs/heads/rules" "$tip:refs/heads/dev" "$result:refs/heads/result"
+    start "$1" "$default_tip"
+    open "$H" OPEN "$target"
+}
+write_rules() {
+    mkdir -p .maestro
+    printf 'Settings format: 2\n%s\n' "$1" >.maestro/project.conf
+    printf '%s\n' "$2" >AGENTS.md
+    printf '%s\n' "$3" >CLAUDE.md
+    git add .maestro/project.conf AGENTS.md CLAUDE.md
+    git commit -qm rules
+}
+refused() { verify "$1" '' "$2" "$scripts/merge-reviewed.sh" 1 "$H" "$target" "$tested"; }
+allowed() {
+    open "$H" OPEN "$target"
+    reply "pr merge 1 --merge --match-head-commit $H"
+    reply "$view" "{\"headRefOid\":\"$H\",\"state\":\"MERGED\",\"baseRefName\":\"$target\",\"isCrossRepository\":false,\"mergeCommit\":{\"oid\":\"$result\"}}"
+    verify 0 "$result" '' "$scripts/merge-reviewed.sh" 1 "$H" "$target" "$tested"
+}
+gate() {
+    local expected=$1 stdout=$2 reason=$3 view='pr view 1 --json state,headRefOid,baseRefName,isCrossRepository,mergeCommit'
+    name=${name#pr.sh merge: }
+    start "merge-gate: $name"
+    open "$H" OPEN "$target"
+    reply 'api user --jq .login' reviewer
+    reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
+    [[ -z ${during_comments-} ]] || echo "$during_comments" >"$fixture/$steps.run"
+    git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
+    verify "$expected" "$stdout" "$reason" "$scripts/merge-gate.sh" --dry-run 1
+}
+direct() {
+    local fields=state,baseRefName,isCrossRepository,headRefOid
+    name=${name#pr.sh merge: }
+    name=${name#merge-gate: }
+    start "pr.sh merge: $name"
+    reply "pr view 1 --json $fields" "{\"headRefOid\":\"$H\",\"state\":\"OPEN\",\"baseRefName\":\"$target\",\"isCrossRepository\":false}"
+    [[ $1 != 0 ]] || reply "pr merge 1 --match-head-commit $H --merge${4+ $4}" merged
+    git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
+    verify "$1" "$2" "$3" "$scripts/../../maestro-working-principles/scripts/pr.sh" merge 1 --merge ${4-}
+}
+would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
+dev=$'Base branch: dev\nProject: one'
+
+conflict 'different project ids on the default and base branches' "$dev" '' '' 'Project: two'
+refused 9 'different Project'
+gate 6 '' 'different Project'
+conflict 'the same project id on both branches' "$dev" '' '' 'Project: one'
+allowed
+direct 0 merged ''
+gate 0 "$would_merge" ''
+conflict 'a project id on the default branch only' "$dev" '' '' 'Merged by: qa'
+allowed
+
+conflict 'outside in CLAUDE.md beats qa in AGENTS.md' '' 'Merged by: qa' 'Merged by: outside'
+refused 8 'Merged by: outside'
+gate 8 '' 'Merged by: outside'
+conflict 'outside in AGENTS.md beats qa in CLAUDE.md' '' 'Merged by: outside' 'Merged by: qa'
+refused 8 'Merged by: outside'
+conflict 'qa in both notes files' '' 'Merged by: qa' 'Merged by: qa'
+allowed
+gate 0 "$would_merge" ''
+
+two=$'Base branch: base\nBase branch: dev (owner only)'
+conflict 'two base branches in AGENTS.md' '' "$two" ''
+refused 9 'more than one base branch'
+gate 6 '' 'more than one base branch'
+conflict 'two base branches in CLAUDE.md' '' '' "$two"
+refused 9 'more than one base branch'
+conflict 'base branches split across the notes files' '' 'Base branch: base' 'Base branch: dev (owner only)'
+refused 9 'more than one base branch'
+gate 6 '' 'more than one base branch'
+conflict 'the same base branch in both notes files' '' 'Base branch: base' '- Base branch: `base`'
+allowed
+gate 0 "$would_merge" ''
+conflict 'settings name the base over the notes' 'Base branch: base' "$two" ''
+allowed
+
+conflict 'a project id that changes while the gate reads comments' "$dev" '' '' 'Project: one'
+git checkout -qf --detach "$tested"
+write_rules 'Project: two' '' ''
+changed_dev=$(git rev-parse HEAD)
+git checkout -qf --detach "$G"
+git push -q origin "$changed_dev:refs/heads/changed"
+during_comments="git --git-dir='$tmp/origin' update-ref refs/heads/dev $changed_dev"
+gate 6 '' 'different Project'
+during_comments=''
+
+# first_settings <name> [<file the PR adds>]: the base has no settings file or merge rule.
+first_settings() {
+    git checkout -qf --detach "$G"
+    if [[ -n ${2-} ]]; then
+        mkdir -p "$(dirname "$2")"
+        printf 'Settings format: 2\nProject: one\n' >"$2"
+        git add "$2"
+    fi
+    echo change >feature
+    git commit -qam 'first settings'
+    H=$(git rev-parse HEAD) target=base tested=$G default_tip=$G
+    would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
+    git checkout -q --detach "$G"
+    git merge -q --no-ff "$H" -m merged
+    result=$(git rev-parse HEAD)
+    git checkout -q --detach "$G"
+    git push -qf origin "$H:refs/heads/topic" "$result:refs/heads/result"
+    start "$1"
+    open
+}
+first_settings 'the PR that adds the first settings file' .maestro/project.conf
+refused 8 'first .maestro/project.conf'
+direct 8 '' 'first .maestro/project.conf'
+gate 8 '' 'first .maestro/project.conf'
+first_settings 'a repo with no settings file keeps merging'
+allowed
+direct 0 merged ''
+gate 0 "$would_merge" ''
+direct 0 merged '' "--match-head-commit $H"
+direct 1 '' "isn't the checked head" "--match-head-commit $G"
+direct 1 '' "isn't the checked head" "--match-head-commit=$G"
+
+# base_pr <name> <base files> <PR files>: each is a function that writes a tree.
+base_pr() {
+    git checkout -qf --detach "$G"
+    "$2"
+    git add -A
+    git commit -q --allow-empty -m base
+    tested=$(git rev-parse HEAD) default_tip=$tested target=base
+    "$3"
+    echo change >feature
+    git add -A
+    git commit -qm head
+    H=$(git rev-parse HEAD)
+    would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
+    git checkout -qf --detach "$tested"
+    git merge -q --no-ff "$H" -m merged
+    result=$(git rev-parse HEAD)
+    git checkout -qf --detach "$G"
+    git push -qf origin "$tested:refs/heads/rules" "$H:refs/heads/topic" "$result:refs/heads/result"
+    start "$1" "$tested"
+    open
+}
+settings() { rm -rf .maestro/project.conf; mkdir -p .maestro; printf 'Settings format: 2\n%s\n' "$1" >.maestro/project.conf; }
+plain() { settings 'Merged by: qa'; }
+names_dev() { settings $'Merged by: outside\nBase branch: dev'; }
+notes_dev() { echo 'Base branch: dev' >AGENTS.md; }
+names_base() { settings $'Merged by: qa\nBase branch: base'; }
+folder() { mkdir -p .maestro/project.conf; echo x >.maestro/project.conf/example; }
+nothing() { :; }
+base_pr 'a PR that adds the missing base branch to the settings' plain names_dev
+refused 8 'change of base branch'
+direct 8 '' 'change of base branch'
+gate 8 '' 'change of base branch'
+base_pr 'a PR that adds the missing base branch to the notes' plain notes_dev
+refused 8 'change of base branch'
+base_pr 'a PR that names the base it already targets' plain names_base
+allowed
+direct 0 merged ''
+gate 0 "$would_merge" ''
+base_pr 'a settings file that replaces a folder of that name' folder names_dev
+refused 8 'first .maestro/project.conf'
+direct 8 '' 'first .maestro/project.conf'
+gate 8 '' 'first .maestro/project.conf'
+base_pr 'a folder in place of the settings file on both sides' folder nothing
+allowed
+gate 0 "$would_merge" ''
+
+first_settings 'a setup PR whose head is not in this clone' .maestro/project.conf
+git clone -q --single-branch -b base "$tmp/origin" "$tmp/shallow"
+cd "$tmp/shallow"
+refused 8 'first .maestro/project.conf'

@@ -38,7 +38,9 @@ EOF
 chmod +x "$s/bin/gh"
 export PATH="$s/bin:$PATH" FAKE_GH=$s/gh
 
-H=$(printf a%.0s {1..40}) H2=$(printf b%.0s {1..40}) G=$(printf c%.0s {1..40})
+H=$(GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' \
+	git -C "$s/t" -c user.name=test -c user.email=test commit-tree -m head "$(git -C "$s/t" mktree </dev/null)")
+H2=$(printf b%.0s {1..40}) G=$(printf c%.0s {1..40})
 # pr <head> [fork] [base]: reset the fake PR and its comments.
 pr() {
 	rm -rf "$s/gh" && mkdir "$s/gh" && echo '[]' >"$s/gh/comments.json"

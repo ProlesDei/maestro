@@ -49,12 +49,30 @@ enforce_merge_rules() {
 check_gate_policy() {
 	local key
 	key=$(merge_policy_key "${pr:?}" "$1") || key=''
-	if [[ $# == 2 ]]; then
-		check_merge_policy --commit "$2"
-	else
-		check_merge_policy --base "$1"
-	fi
+	check_merge_policy --commit "$2"
 	maestro_checked_pr=$key
+}
+
+check_setup() {
+	(
+		branch=$1 oid=$2 head=$3
+		source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
+		holds_settings() { at "$1:" "${conf:?}"; [[ $? != 1 ]]; }
+		git cat-file -e "$head^{commit}" 2>/dev/null ||
+			GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= "${base_remote:?}" "$head" >/dev/null 2>&1 </dev/null ||
+			die 6 "not merged: couldn't fetch head $head"
+		holds_settings "$oid" || ! holds_settings "$head" ||
+			die 8 "a person must merge the first $conf, leave the PR open"
+		declared "$head:"
+		new=${base:-$branch}
+		[[ $new != "$branch" ]] || exit 0
+		if fork=$(git merge-base "$oid" "$head" 2>/dev/null); then
+			declared "$fork:"
+			[[ $base != "$new" ]] || exit 0
+		fi
+		! ask_default || [[ ${default:?} == "$branch" ]] || exit 0
+		die 8 "a person must merge the change of base branch to $new, leave the PR open"
+	) || exit
 }
 
 check_pr_merge() {
@@ -65,8 +83,11 @@ check_pr_merge() {
 	fi
 	trusted=$(bash "$2/resolve-base.sh" --merge) || return 9
 	read -r branch oid _ <<<"$trusted"
-	pr_view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository) || die 6 "couldn't read PR $1"
+	pr_view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository,headRefOid) || die 6 "couldn't read PR $1"
 	jq -e --arg base "$branch" '.state == "OPEN" and .baseRefName == $base and .isCrossRepository == false' <<<"$pr_view" >/dev/null ||
 		die 1 "expected an open PR in this repository targeting $branch"
 	check_merge_policy --commit "$oid"
+	maestro_checked_head=$(jq -r .headRefOid <<<"$pr_view")
+	check_setup "$branch" "$oid" "$maestro_checked_head"
+	enforce_merge_rules
 }

@@ -178,7 +178,20 @@ maestro_pr() (
 		[[ ${2-} =~ ^[0-9]+$ ]] || return 2
 		die() { echo "pr.sh: $2" >&2; exit "$1"; }
 		source "$maestro_scripts/../../maestro-qa-lead/scripts/merge-policy.sh" || return
+		local maestro_checked_head=''
 		check_pr_merge "$2" "$maestro_scripts" || return
+		if [[ -n $maestro_checked_head ]]; then
+			value=''
+			for arg in "$@"; do
+				if [[ $arg == --match-head-commit=* ]]; then
+					value=--match-head-commit arg=${arg#*=}
+				fi
+				[[ $value != --match-head-commit || $arg == "$maestro_checked_head" ]] ||
+					die 1 "$arg isn't the checked head $maestro_checked_head"
+				value=$arg
+			done
+			set -- "$1" "$2" --match-head-commit "$maestro_checked_head" "${@:3}"
+		fi
 	fi
 	if [[ $maestro_gh_mode == graphql ]]; then
 		gh pr "$@"
