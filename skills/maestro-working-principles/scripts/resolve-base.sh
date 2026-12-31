@@ -101,26 +101,33 @@ base_text() {
 # noted <key>: its lines in text, agent notes, as "Key: value".
 noted() {
 	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" '{
-		sub(/^[ \t]*[-*]?[ \t]*/, "")
-		if (key == "Parallel QA" || key == "Merged by") sub(/^\140/, "")
-		if (key != "Sandbox env" && key != "Production data") {
-			n = 0
-			while (match($0, /^[*_]/)) {
-				if (substr($0, 1, 1) == "_") n++
+		if (key == "Sandbox env" || key == "Production data") sub(/^[ \t]*[-*+]?[ \t]*/, "")
+		else {
+			sub(/^[ \t]*([-+]|[*][ \t])?[ \t]*/, "")
+			tick = (key == "Parallel QA" || key == "Merged by") && sub(/^\140/, "")
+			shut = ""
+			while ((c = substr($0, 1, 1)) == "*" || c == "_") {
+				shut = c shut
 				$0 = substr($0, 2)
 			}
-			if (index($0, key) == 1) {
-				v = substr($0, length(key) + 1)
-				if (v !~ /^[*]*:([^_]|$)/) n = 0
-				if (sub(/^[*_]*:([*_]*[ \t]|[*]*)/, "", v)) {
-					sub(/^[ \t]*[*]*/, "", v)
-					sub(/[*]*[ \t\r]*$/, "", v)
-					while (n-- > 0) sub(/_$/, "", v)
-					sub(/^[*]+/, "", v)
-					sub(/[*]+$/, "", v)
-					$0 = key ":" v
-				}
+			if (shut != "" && sub(/^\140/, "")) tick = 1
+			if (index($0, key) != 1) next
+			v = substr($0, length(key) + 1)
+			if (tick) gsub(/\140/, "", v)
+			while ((c = substr(v, 1, 1)) == "*" || c == "_") {
+				shut = (c == substr(shut, 1, 1)) ? substr(shut, 2) : ""
+				v = substr(v, 2)
 			}
+			if (substr(v, 1, 1) != ":") next
+			v = substr(v, 2)
+			gsub(/\r/, "", v)
+			sub(/[ \t]+$/, "", v)
+			n = length(shut)
+			if (n && substr(v, 1, n) == shut) v = substr(v, n + 1)
+			else if (n && length(v) > n && substr(v, length(v) - n + 1) == shut) v = substr(v, 1, length(v) - n)
+			sub(/^[ \t]+/, "", v)
+			while (v ~ /^[*].*[*]$/) v = substr(v, 2, length(v) - 2)
+			$0 = key ":" v
 		}
 		if (index($0, key ":") != 1) next
 		v = substr($0, length(key) + 2)
@@ -308,7 +315,7 @@ branch_tips() (
 		case ${allowed-} in '') ;; any) unset GIT_ALLOW_PROTOCOL ;; *) export GIT_ALLOW_PROTOCOL="$allowed" ;; esac
 		GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null |
 			awk '{ sub(/^refs\/heads\//, "", $2); print $1, $2 }'
-	fi | awk -v skip="$default_oid" -v name="$default" 'NF == 2 && $1 != skip && $2 != name {print $1, $2}'
+	fi | awk -v skip="$default_oid" -v name="$default" 'NF == 2 && $1 "" != skip "" && $2 "" != name "" {print $1, $2}'
 )
 
 unreadable() {
@@ -348,7 +355,7 @@ declaration_tips() (
 			}
 			NR == FNR { tip[$2] = $1; next }
 			{ gsub(/[\140\r*]/, "") }
-			sub(/^[ \t]*-?[ \t]*_*Base branch_*[ \t]*:(_+[ \t])?[ \t]*/, "") {
+			sub(/^[ \t]*[-+]?[ \t]*_*Base branch_*[ \t]*:(_+[ \t])?[ \t]*/, "") {
 				branch = decode_base($1)
 				named(branch)
 				bare = branch

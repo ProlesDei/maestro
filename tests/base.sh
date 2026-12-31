@@ -1066,6 +1066,44 @@ clones_that_hide_a_base() {
 	r bash "$wp/resolve-base.sh"
 	t "trunk naming itself settles a shallow clone" line "trunk AGENTS.md"
 }
+numeric_branch_names() {
+	repo '' ''
+	m checkout -q development
+	echo 'Base branch: 1.10' >"$s/m/AGENTS.md"
+	save integration
+	m push -q origin trunk:refs/heads/1.1 development:refs/heads/1.10
+	git -C "$s/o.git" symbolic-ref HEAD refs/heads/1.1
+	m push -q origin --delete trunk development
+	m checkout -q -b 1.1 trunk
+	m branch maestro/x
+	targets 1.1
+	approve_head
+	r bash "$qa/merge-gate.sh" --dry-run 1
+	t "merge-gate tells 1.10 from 1.1" no_base "origin/1.1 doesn't confirm"
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
+	t "prune-safe tells 1.10 from 1.1" no_base "origin/1.1 doesn't confirm"
+}
+given_base_never_fetched() {
+	repo '' ''
+	mv "$s/o.git" "$s/none.git"
+	repo '' '' development
+	rm -rf "$s/m"
+	git clone -q --single-branch -b trunk "file://$s/none.git" "$s/m"
+	m remote set-url origin "file://$s/o.git"
+	r bash "$wp/setting.sh" get --base development 'Round cap'
+	t "a given base is fetched before the read" line 3
+	m update-ref -d refs/remotes/origin/development
+	r bash "$wp/setting.sh" check --base development
+	t "and before the check" line settings=ok
+	m update-ref -d refs/remotes/origin/development
+	git -C "$s/o.git" update-ref -d refs/heads/development
+	for c in "get --base development Project" "lines --base development Project" "check --base development"; do
+		r bash "$wp/setting.sh" $c
+		t "setting.sh ${c%% *} stops when the given base cannot be fetched" eval '[ "$rc" = 9 ] && quiet && err "origin has no branch development"'
+	done
+	r bash "$wp/setting.sh" get --base development 'Round cap'
+	t "so does a legacy read" eval '[ "$rc" = 9 ] && quiet && err "origin has no branch development"'
+}
 blobless_clones() {
 	local f filter
 	for f in .maestro/project.conf AGENTS.md linked; do
@@ -1121,7 +1159,8 @@ blobless_clones() {
 }
 bold_notes() {
 	local note
-	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development' '__Base branch: development__' '_Base branch: development_'; do
+	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development' '__Base branch: development__' '_Base branch: development_' \
+		'+ **Base branch:** development' '- **`Base branch`:** development' '**`Base branch: development`**' 'Base branch: **development**'; do
 		repo "$note" ''
 		r bash "$wp/resolve-base.sh"
 		t "trunk's $note names the base" line "development AGENTS.md"
@@ -1140,12 +1179,27 @@ bold_notes() {
 		r bash "$wp/resolve-base.sh"
 		t "$note keeps its underscores" line "_work_ AGENTS.md"
 	done
-	for note in '- **Merged by:** outside' '* **Merged by**: outside' '- **Merged by: outside**'; do
+}
+bold_merge_rules() {
+	local note
+	for note in '- **Merged by:** outside' '* **Merged by**: outside' '- **Merged by: outside**' \
+		'+ **Merged by:** outside' '+ Merged by: outside' '- **`Merged by`:** outside' '**`Merged by`**: outside' '**`Merged by:`** outside' '**`Merged by: outside`**' '`**Merged by:** outside`'; do
 		repo "$note" ''
 		targets trunk
 		approve_head
 		r bash "$qa/merge-gate.sh" --dry-run 1
 		t "$note stops the merge" eval '[ "$rc" = 8 ] && quiet && err "Merged by: outside"'
+	done
+}
+literal_marker_paths() {
+	local note
+	touch "$s/fleet*" "$s/fleet_"
+	for note in "Merged by: outside if $s/fleet*" "* Merged by: outside if $s/fleet*" "**Merged by:** outside if $s/fleet*" "**Merged by: outside if $s/fleet***" "\`Merged by: outside if $s/fleet*\`" "__Merged by:__ outside if $s/fleet_"; do
+		repo "$note" ''
+		targets trunk
+		approve_head
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "${note//$s/} keeps the marker's last character" eval '[ "$rc" = 8 ] && quiet && err "outside on this machine"'
 	done
 }
 
@@ -1164,7 +1218,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
 	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
-	switched_origin switched_from_no_settings blobless_clones post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes"
+	switched_origin switched_from_no_settings numeric_branch_names given_base_never_fetched blobless_clones post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes bold_merge_rules literal_marker_paths"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

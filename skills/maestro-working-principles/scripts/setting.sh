@@ -119,7 +119,7 @@ else
 		fi
 		base=${found%% *}
 		[ "$mode" = --settings ] || tip=${found#* }
-	elif [ "$cmd" != check ] && { [ "$mode" = --rules ] || [ -n "$(tip_of "$base")" ]; }; then
+	elif [ "$cmd" != check ] || [ -z "$(tip_of "$base")" ]; then
 		valid_branch "$base" || fail "invalid base branch"
 		fetch_tip "$base"
 	fi
@@ -135,7 +135,6 @@ else
 		checkout=1
 	elif [ $rc = 1 ]; then
 		if [ -z "$tip" ] && ! on_base "$base"; then
-			[ -n "$found" ] || [ -f "$mainwt/$conf" ] || none
 			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; $(fetch_hint "$base")"
 		fi
 		[ "$cmd" = lines ] && { [ -n "$found$commit" ] || [ "$mode" = --rules ]; } || none
