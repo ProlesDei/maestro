@@ -327,6 +327,10 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 			expect 10 bash "$wp/pr.sh" "$op" 21 -Rteam/other
 		done
 		expect 10 bash "$wp/pr.sh" --repo team/other merge 21
+		FORGE=github.com expect 10 bash "$wp/pr.sh" edit -B -b https://github.com/team/other/pull/21 -B main
+		expect 10 bash "$wp/pr.sh" edit -b -B "https://$FORGE/team/other/pull/21" -b text
+		expect 10 bash "$wp/pr.sh" edit -B -B -b -b "https://$FORGE/team/other/pull/21"
+		expect 10 bash "$wp/pr.sh" edit --add-assignee -b "https://$FORGE/team/other/pull/21" -B main
 		[[ ! -e $tmp/called ]]
 		expect 0 bash "$wp/pr.sh" create --base dev --head topic --title '-Release notes' --body-file body
 		grep -qx created "$tmp/out"
