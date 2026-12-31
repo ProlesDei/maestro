@@ -130,7 +130,7 @@ maestro_pr() (
 	local arg url number repo value='' ambiguous=''
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
 	for arg in "$@"; do
-		if [[ ( $1 == create || $1 == edit ) && ( $value == --title || $value == -t ) ]]; then
+		if [[ ( $1 == create || $1 == edit ) && ( $value == --title || $value == -t || $value == --body || $value == -b ) ]]; then
 			value=
 			continue
 		fi
@@ -144,7 +144,7 @@ maestro_pr() (
 				value=
 				continue
 			fi
-			if [[ $arg == -t?* && ( $1 == create || $1 == edit ) ]]; then
+			if [[ $arg == -[tb]?* && ( $1 == create || $1 == edit ) ]]; then
 				value=
 				continue
 			fi
@@ -167,7 +167,7 @@ maestro_pr() (
 		--add-label | --remove-label | --add-assignee | --remove-assignee | --add-project | --remove-project | \
 		--add-reviewer | --remove-reviewer | --attach | --milestone | --match-head-commit | --author-email | -A | --subject)
 			[[ -n $ambiguous ]] || value=$arg ;;
-		--*=* | -[bBtF]?* | --remove-milestone | --draft | --merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
+		--*=* | -[bBtF]?* | --remove-milestone | --draft | --fill | --merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
 			ambiguous= ;;
 		-m) if [[ $1 == merge ]]; then ambiguous=; elif [[ -z $ambiguous ]]; then value=1; fi ;;
 		-*) ambiguous=1 ;;

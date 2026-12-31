@@ -64,6 +64,10 @@ GIT
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 touch "$HOME/called"
+if [[ -n ${HIDDEN_HEAD-} && $* == 'repo view --json defaultBranchRef --jq .defaultBranchRef.name // empty' ]]; then
+	echo "$HIDDEN_HEAD"
+	exit 0
+fi
 if [[ -n ${REPORT-} ]]; then
 	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
 	case "$*" in
@@ -77,6 +81,7 @@ fi
 if [[ -n ${HELPER-} ]]; then
 	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
 	case "$*" in
+	'pr edit 21 --body -Release 2/3' | 'pr create --fill --title -Release 2/3') [[ $# == 5 && $5 == '-Release 2/3' ]] || exit 1; echo preserved ;;
 	'pr create --base main --head topic --title -Release 2/3 --body-file body') [[ $8 == '-Release 2/3' ]] || exit 1; echo created ;;
 	'api -X POST repos/{owner}/{repo}/pulls -f base=main -f head=topic -f title=-Release 2/3 -F body=@body -F draft=false') [[ ${10} == 'title=-Release 2/3' ]] || exit 1; echo '{"html_url":"created"}' ;;
 	'pr create --base dev --head topic --title -Release notes --body-file body') echo created ;;
@@ -139,6 +144,9 @@ expect 3 bash "$wp/sync-main.sh" dev
 grep -q stable-only "$tmp/err"
 [[ $(git rev-parse HEAD) == "$stable" ]]
 echo 'ok: sync refuses commits unique to the remote default branch'
+NO_DEFAULT=1 HIDDEN_HEAD=stable expect 3 bash "$wp/sync-main.sh" dev
+grep -q stable-only "$tmp/err"
+echo 'ok: sync still checks default-only commits when Git hides HEAD'
 
 git -C ../source checkout -q dev
 echo 'Round cap: 3' >>"../source/$conf"
@@ -224,6 +232,15 @@ grep -qx original live.db
 cp live.db separate.db
 APP_DATA="$PWD/separate.db" expect 0 bash "$wp/sandbox-guard.sh"
 echo 'ok: a hard link to a listed production file is refused and a separate copy is allowed'
+mkdir -p 'other data/nested'
+printf 'protected\n' >'other data/nested/live.db'
+ln 'other data/nested/live.db' linked.db
+printf '%s\n' "$PWD/other data" >"$tmp/.config/maestro/production-data"
+APP_DATA="$PWD/linked.db" expect 1 bash "$wp/sandbox-guard.sh" -- bash -c 'echo changed >"$APP_DATA"'
+grep -qx 'sandbox: refused' "$tmp/err"
+grep -qx protected 'other data/nested/live.db'
+APP_DATA="$PWD/test.db" expect 0 bash "$wp/sandbox-guard.sh"
+echo 'ok: hard links into a listed directory are refused and unrelated links are allowed'
 
 rm -f "$tmp/called"
 ev=.git/maestro/evidence/pr-21
@@ -385,6 +402,15 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	done
 	echo 'ok: GraphQL and REST pass through a title starting with -R and containing a slash'
 	export MAESTRO_GH_MODE=graphql LINK="https://$FORGE/team/other/pull/21"
+	expect 0 bash "$wp/pr.sh" edit 21 --body '-Release 2/3'
+	grep -qx preserved "$tmp/out"
+	expect 0 bash "$wp/pr.sh" create --fill --title '-Release 2/3'
+	grep -qx preserved "$tmp/out"
+	rm "$tmp/called"
+	expect 10 bash "$wp/pr.sh" edit 21 --body '-Release 2/3' -R team/other
+	expect 10 bash "$wp/pr.sh" create --fill --title '-Release 2/3' --repo=team/other
+	[[ ! -e $tmp/called ]]
+	echo 'ok: dash-prefixed bodies and titles after --fill pass unchanged without hiding overrides'
 	expect 0 bash "$wp/pr.sh" edit 21 --body "$LINK" --title "$LINK"
 	grep -qx edited "$tmp/out"
 	expect 0 bash "$wp/pr.sh" edit "https://$FORGE/team/origin/pull/21" -b "$LINK" -t "$LINK"
@@ -450,6 +476,9 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	git clone -q "$tmp/source" "$tmp/policy"
 	cd "$tmp/policy"
 	export BASE=main
+	NO_DEFAULT=1 HIDDEN_HEAD=main expect 0 bash "$wp/sync-main.sh" main
+	grep -qx result=up_to_date "$tmp/out"
+	echo 'ok: sync uses the GitHub default branch when Git hides HEAD'
 	for mode in graphql rest; do
 		MAESTRO_GH_MODE=$mode expect 8 bash -c '
 			source "$1" && source "$2" || exit 1

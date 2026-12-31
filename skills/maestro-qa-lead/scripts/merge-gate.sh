@@ -168,6 +168,7 @@ merge_at_base() {
 			die 1 "action=stop: invalid head branch for PR $pr"
 		cmd=(merge "$pr" --merge --match-head-commit "$head")
 	fi
+	enforce_merge_rules
 	out=$(maestro_pr "${cmd[@]}" 2>&1) || rest_branch=''
 }
 merge_at_base "$main"

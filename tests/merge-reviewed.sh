@@ -18,6 +18,7 @@ if [[ $* != "$want" ]]; then
     exit 99
 fi
 cat "$fixture/$n.out"
+if [[ -f $fixture/$n.mark ]]; then touch "$HOME/marker"; fi
 exit "$(cat "$fixture/$n.rc")"
 STUB
 chmod +x "$tmp/bin/gh"
@@ -335,6 +336,26 @@ policy 'QA can merge without the marker' 'outside if ~/marker'
 merge
 merged "$moved_merge"
 check 4 "$moved_merge" "onto an untested base $disjoint"
+for mode in graphql rest; do
+    export MAESTRO_GH_MODE=$mode
+    reset_fixture "$mode merge-gate refuses an owner marker created during the final PR read" "$(git rev-parse HEAD)"
+    view='pr view 1 --json state,headRefOid,baseRefName,isCrossRepository,mergeCommit'
+    retarget_view base
+    reply 'api user --jq .login' reviewer
+    reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
+    retarget_view base
+    touch "$fixture/$steps.mark"
+    verify 8 '' 'Merged by: outside' "$scripts/merge-gate.sh" 1
+    rm "$tmp/marker"
+    view="pr view 1 --json $fields"
+    reset_fixture "$mode merge-reviewed refuses an owner marker created during the final PR read" "$(git rev-parse HEAD)"
+    retarget_view base
+    retarget_view base
+    touch "$fixture/$steps.mark"
+    check 8 '' 'Merged by: outside'
+    rm "$tmp/marker"
+done
+unset MAESTRO_GH_MODE
 policy 'base notes alone stop QA before any merge call' '' '- Merged by: outside'
 printf 'Merged by: qa\n' >AGENTS.md
 check 8 '' 'Merged by: outside'

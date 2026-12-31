@@ -19,10 +19,15 @@ marker_absent() {
 }
 
 check_merge_policy() {
-	local principles rules rule marker
+	local principles
 	maestro_checked_pr=''
 	principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
-	rules=$(bash "$principles/setting.sh" lines "$@" 'Merged by') || exit 9
+	maestro_merge_rules=$(bash "$principles/setting.sh" lines "$@" 'Merged by') || exit 9
+	enforce_merge_rules
+}
+
+enforce_merge_rules() {
+	local rule marker
 	while IFS= read -r rule; do
 		case $rule in
 		'Merged by: qa') ;;
@@ -38,7 +43,7 @@ check_merge_policy() {
 			marker_absent "$marker" || die 8 'Merged by: outside on this machine, leave the PR open' ;;
 		'Merged by:'*) die 9 'invalid Merged by rule' ;;
 		esac
-	done <<<"$rules"
+	done <<<"$maestro_merge_rules"
 }
 
 check_gate_policy() {
