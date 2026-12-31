@@ -50,6 +50,11 @@ base_remote=$(git remote 2>/dev/null) || base_remote=''
 case $base_remote in '' | *$'\n'*) base_remote=origin ;; esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
+no_dead_link() {
+	[ -L "$mainwt/$conf" ] && [ ! -e "$mainwt/$conf" ] || return 0
+	git -C "$mainwt" ls-files --error-unmatch -- "$conf" >/dev/null 2>&1 ||
+		base_fail "the main checkout's $conf is a link that leads to no file; fix it or remove it"
+}
 
 # at <"<commit>:" | "<folder>/"> <path>: text is the file's there, a link
 # followed as a checkout follows it; 1 when there is none, 2 when it can't be
@@ -87,9 +92,16 @@ base_text() {
 	[ $rc = 1 ] && on_base "$1" || return $rc
 	at "$mainwt/" "$2"
 }
+base_label='
+	function plain_label() {
+		if (!sub(/^[ \t]*[-*]?[ \t]*__Base branch:__/, "Base branch:"))
+			sub(/^[ \t]*[-*]?[ \t]*_Base branch:_/, "Base branch:")
+	}
+'
 # noted <key>: its lines in text, agent notes, as "Key: value".
 noted() {
-	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" '{
+	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" "$base_label"'{
+		if (key == "Base branch") plain_label()
 		sub(/^[ \t]*[-*]?[ \t]*/, "")
 		if (key == "Parallel QA" || key == "Merged by") sub(/^\140/, "")
 		if (index($0, key ":") != 1) next
@@ -274,9 +286,9 @@ declaration_tips() (
 		git cat-file --follow-symlinks --batch-check |
 		awk '$2 == "blob" && $1 ~ /^[0-9a-f]+$/ && !seen[$1]++ {print $1}' |
 		git cat-file --batch |
-		LC_ALL=C awk "$base_decode"'
+		LC_ALL=C awk "$base_decode$base_label"'
 			NR == FNR { tip[$2] = $1; next }
-			{ gsub(/[\140\r]/, "") }
+			{ gsub(/[\140\r]/, ""); plain_label() }
 			sub(/^[ \t]*[-*]?[ \t]*Base branch[ \t]*:[ \t]*/, "") {
 				branch = decode_base($1)
 				if (branch in tip) {
@@ -290,8 +302,30 @@ require_confirmation() {
 	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
 }
 
+fetch_new_branches() {
+	local refs live
+	[ -n "${GIT_ALLOW_PROTOCOL-any}" ] || return 0
+	refs=$(git config --get-all "remote.$base_remote.fetch")
+	case $'\n'$refs in
+	*$'\n^'*) return 0 ;;
+	*'refs/heads/*:refs/remotes/'"$base_remote"'/*'*) ;;
+	*) return 0 ;;
+	esac
+	[ "$(git rev-parse --is-shallow-repository)" = false ] || return 0
+	live=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null) ||
+		base_fail "can't list $base_remote's branches; one may name another base"
+	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3)' "refs/remotes/$base_remote")
+	[ -n "$(awk '
+		{ line = $1 " " $2; sub(/ refs\/heads\//, " ", line) }
+		NR == FNR { held[line] = 1; next }
+		!(line in held)' <(printf '%s\n' "$refs") <(printf '%s\n' "$live"))" ] || return 0
+	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-prune --no-prune-tags --no-write-fetch-head --recurse-submodules=no \
+		"$base_remote" >/dev/null 2>&1 </dev/null ||
+		base_fail "can't fetch $base_remote's new branches, and one may name another base; run git fetch $base_remote"
+}
 check_fetched_bases() {
 	local oid branch base by broken text tips remote
+	fetch_new_branches
 	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
 	while read -r oid branch; do
 		[ -n "$oid" ] || continue
@@ -374,6 +408,7 @@ resolve_base() {
 	*) given=${1-} ;;
 	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	no_dead_link
 	if [ -n "$default_oid" ]; then
 		local -x GIT_ALLOW_PROTOCOL=''
 	elif ! ask_default "${1-}"; then

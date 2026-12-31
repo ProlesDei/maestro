@@ -824,6 +824,68 @@ given_base_is_whole() {
 	t "review-prep refuses it" eval '[ "$rc" = 2 ] && err "invalid base branch: main backup"'
 }
 
+new_remote_branch() {
+	repo '' ''
+	git clone -q "file://$s/o.git" "$s/peer"
+	git -C "$s/peer" commit -q --allow-empty -m peer
+	git -C "$s/peer" push -q origin HEAD:refs/heads/maestro/peer
+	m tag local-only
+	m config fetch.prune true
+	m config fetch.pruneTags true
+	for c in "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
+		m update-ref -d refs/remotes/origin/maestro/peer
+		r bash $c
+		t "$(basename "${c%% *}") fetches a new branch and keeps local tags" eval '[ "$rc" = 0 ] && [ "$(m tag)" = local-only ] && [ -n "$(m rev-parse -q --verify origin/maestro/peer)" ]'
+	done
+	git -C "$s/peer" checkout -q development
+	echo 'Base branch: development' >"$s/peer/AGENTS.md"
+	git -C "$s/peer" add AGENTS.md
+	git -C "$s/peer" commit -qm integration
+	git -C "$s/peer" push -q origin development
+	r bash "$wp/resolve-base.sh"
+	t "a base named since the last fetch needs trunk to confirm it" unconfirmed_base
+	t "and local tags stay" [ "$(m tag)" = local-only ]
+}
+untracked_dead_links() {
+	local link notes c
+	for link in gone.conf project.conf; do
+		for notes in '' trunk development; do
+			repo "${notes:+Base branch: $notes}" ''
+			m checkout -q trunk
+			mkdir -p "$s/m/.maestro"
+			ln -s "$link" "$s/m/.maestro/project.conf"
+			m branch maestro/x trunk
+			targets "${notes:-trunk}"
+			approve_head
+			for c in "$wp/setting.sh check" "$wp/setting.sh check --base trunk" "$wp/setting.sh rules" "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" \
+				"$qa/merge-gate.sh --dry-run 1" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
+				r bash $c
+				t "${c##*/} refuses an untracked link to $link${notes:+ when trunk names $notes}" no_base "project.conf is a link that leads to no file"
+			done
+		done
+	done
+}
+underscored_label() {
+	local note c
+	for note in '__Base branch:__`development`' '- __Base branch:__development' '_Base branch:_`development`'; do
+		repo "$note" ''
+		r bash "$wp/resolve-base.sh"
+		t "trunk's $note names the base" line "development AGENTS.md"
+		repo '' ''
+		m checkout -q development
+		echo "$note" >"$s/m/AGENTS.md"
+		save notes
+		m push -q origin development
+		m checkout -q trunk
+		m branch maestro/x trunk
+		targets trunk
+		approve_head
+		for c in "$wp/setting.sh check" "$qa/merge-gate.sh --dry-run 1" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
+			r bash $c
+			t "$(basename "${c%% *}") stops on development's $note" no_base "origin/trunk doesn't confirm"
+		done
+	done
+}
 one_place() {
 	local others
 	others=$(grep -rlE 'ls-remote --symref|origin/HEAD|defaultBranchRef|base-branch\.sh"' "$sk" --include='*.sh' | sed 's@.*/@@' | sort | tr '\n' ' ')
@@ -838,7 +900,8 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
-	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix"
+	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
+	new_remote_branch untracked_dead_links underscored_label"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

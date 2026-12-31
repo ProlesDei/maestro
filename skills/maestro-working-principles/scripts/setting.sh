@@ -98,6 +98,7 @@ else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	[[ -n $mainwt && $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || fail 'run inside a git worktree'
 	tip=''
+	[ -n "$commit" ] || no_dead_link
 	if [ -n "$commit" ]; then
 		git cat-file -e "$commit^{commit}" 2>/dev/null || fail "can't read base commit"
 		base=$commit tip=$commit
