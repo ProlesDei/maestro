@@ -143,6 +143,7 @@ in_use() {
 	[ -n "$mainwt" ] || return 1
 	[ ! -f "$mainwt/$conf" ] || return 0
 	while IFS= read -r tree; do
+		[ -n "$tree" ] || continue
 		! git rev-parse -q --verify "$tree:${conf##*/}" >/dev/null 2>&1 || return 0
 	done <<<"$(git for-each-ref --format="%(objectname):${conf%/*}" "refs/remotes/$base_remote" 2>/dev/null |
 		git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "tree" && !seen[$1]++ { print $1 }')"
@@ -261,15 +262,19 @@ resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
 	case ${1-} in
 	--settings) only=1 ;;
+	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules) pin=$1 ;;
 	*) given=${1-} ;;
 	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	if ! ask_default; then
+	if [ -n "$default_oid" ]; then
+		local -x GIT_ALLOW_PROTOCOL=''
+	elif ! ask_default; then
 		if [[ ${2-} == --offline-if-absent ]] && ! in_use; then return 0; fi
 		base_fail "can't tell the base branch: $base_remote didn't name its default branch"
+	else
+		see_default
 	fi
-	see_default
 	! settings_base || return 0
 	[ -z "$only" ] || return 0
 	if notes_base "$default_oid:"; then

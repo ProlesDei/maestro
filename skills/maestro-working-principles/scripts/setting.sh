@@ -193,7 +193,14 @@ parse='
 			if (v == "") bad(";" k ";", NR, k " has no value")
 			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k)
 			else if ((k in seen) && !(k in list)) bad(";" k ";", NR, k " is already set on line " seen[k])
-			else out = out "value\t" k "\t" NR "\t" v "\n"
+			else {
+				if (k == "Base branch") {
+					gsub(/\\x27/, "\047", v)
+					gsub(/\\x22/, "\042", v)
+					gsub(/\\x60/, "\140", v)
+				}
+				out = out "value\t" k "\t" NR "\t" v "\n"
+			}
 			if (!(k in seen)) seen[k] = NR
 		}
 	}
