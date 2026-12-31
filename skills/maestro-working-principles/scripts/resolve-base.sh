@@ -56,6 +56,10 @@ case $base_remote in
 esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
+no_dead_link() {
+	[ ! -L "$mainwt/$conf" ] || [ -e "$mainwt/$conf" ] ||
+		base_fail "the main checkout's $conf may hide its base branch; $conf is a link that leads to no file; fix it or remove it"
+}
 one_remote() { [ -z "$base_ambiguous" ] || base_fail 'multiple remotes and no origin; name the project remote origin'; }
 
 # at <"<commit>:" | "<folder>/"> <path>: text is the file's there, a link
@@ -71,10 +75,13 @@ at() {
 		text=$(LC_ALL=C tr -d '\r' <"$1$2") || return 2
 		return 0 ;;
 	esac
-	git rev-parse -q --verify "$1$2" >/dev/null 2>&1 || return 1
+	git rev-parse -q --verify "$1$2" >/dev/null 2>&1 || {
+		git ls-tree --full-tree "${1%:}" -- "$2" >/dev/null 2>&1 || return 2
+		return 1
+	}
 	found=$(printf '%s\n' "$1$2" | git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' 2>/dev/null)
 	case $found in
-	dangling* | loop* | notdir*) [ "$2" != "$conf" ] || return 2; return 1 ;;
+	dangling* | loop* | notdir*) [ "$2" != "$conf" ] && git cat-file -e "$1$2" 2>/dev/null || return 2; return 1 ;;
 	*' tree') return 1 ;;
 	*' blob') text=$(git cat-file blob "${found% blob}" 2>/dev/null | LC_ALL=C tr -d '\r'; exit "${PIPESTATUS[0]}") || return 2 ;;
 	*) return 2 ;;
@@ -120,10 +127,7 @@ noted() {
 			gsub(/\r/, "", v)
 			sub(/[ \t]+$/, "", v)
 			n = length(shut)
-			if (n && substr(v, 1, n) == shut) {
-				v = substr(v, n + 1)
-				if (key == "Base branch" && shut ~ /_/ && v ~ /^[^ \t]/) next
-			}
+			if (n && substr(v, 1, n) == shut) v = substr(v, n + 1)
 			else if (n && length(v) > n && substr(v, length(v) - n + 1) == shut) v = substr(v, 1, length(v) - n)
 			sub(/^[ \t]+/, "", v)
 			while (v ~ /^[*].*[*]$/) v = substr(v, 2, length(v) - 2)
@@ -205,6 +209,16 @@ ask_default() {
 	fi
 	return 1
 }
+full_clone() {
+	case $'\n'$(git config --get-all "remote.$base_remote.fetch") in *$'\n^'*) return 1 ;; esac
+	fetches_all && [ "$(git rev-parse --is-shallow-repository)" = false ]
+}
+fetches_all() {
+	case $(git config --get-all "remote.$base_remote.fetch") in
+	*'refs/heads/*:refs/remotes/'"$base_remote"'/*'*) return 0 ;;
+	esac
+	return 1
+}
 # see_default: fetch the default branch where this clone may lack it: one set to
 # fetch only some branches, or one with no origin/HEAD, which a full clone has,
 # and no settings file in sight. A failed fetch is an error; no answer from
@@ -214,12 +228,9 @@ see_default() {
 	git remote get-url "$base_remote" >/dev/null 2>&1 || base_fail "no remote to read $default from"
 	current=$(tip_of "$default") || current=''
 	if [ -z "$current" ]; then
-		case $(git config --get-all "remote.$base_remote.fetch") in
-		*'refs/heads/*:refs/remotes/'"$base_remote"'/*'*)
-			if in_use && ! on_base "$default"; then
-				base_fail "no $base_remote/$default to read the base branch from; run git fetch $base_remote $default:refs/remotes/$base_remote/$default"
-			fi ;;
-		esac
+		if fetches_all && in_use && ! on_base "$default"; then
+			base_fail "no $base_remote/$default to read the base branch from; run git fetch $base_remote $default:refs/remotes/$base_remote/$default"
+		fi
 	elif [ "$current" = "$default_oid" ]; then
 		return 0
 	fi
@@ -304,11 +315,36 @@ base_decode='
 	}
 '
 
+branch_tips() (
+	set -o pipefail
+	if [ "${1-}" = --fetched ]; then
+		git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote"
+	else
+		case ${allowed-} in '') ;; any) unset GIT_ALLOW_PROTOCOL ;; *) export GIT_ALLOW_PROTOCOL="$allowed" ;; esac
+		GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null |
+			awk '{ sub(/^refs\/heads\//, "", $2); print $1, $2 }'
+	fi | awk -v skip="$default_oid" -v name="$default" 'NF == 2 && $1 "" != skip "" && $2 "" != name "" {print $1, $2}'
+)
+
+unreadable() {
+	local kind name entry
+	git config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' >/dev/null 2>&1 || return 1
+	while read -r kind name; do
+		[ -n "$name" ] || continue
+		entry=$(git ls-tree --full-tree "${name%%:*}" -- "${name#*:}" 2>/dev/null) || return 0
+		[ -n "$entry" ] || continue
+		[ "$kind" = dangling ] || return 0
+		entry=${entry%%$'\t'*}
+		git cat-file -e "${entry##* }" 2>/dev/null || return 0
+	done <<<"$(awk -v conf="$conf" 'NF && !seen[$1]++ { print $1 ":" conf; print $1 ":AGENTS.md"; print $1 ":CLAUDE.md" }' <<<"$1" |
+		git cat-file --follow-symlinks --batch-check 2>/dev/null |
+		awk '/^dangling [0-9]+$/ { getline; print "dangling", $0; next } sub(/ missing$/, "") { print "missing", $0 }')"
+	return 1
+}
+
 declaration_tips() (
 	set -o pipefail
-	local refs
-	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote" |
-		awk -v skip="$default_oid" 'NF == 2 && $1 != skip {print $1, $2}') || return 1
+	local refs=$1
 	[ -n "$refs" ] || return 0
 	awk -v conf="$conf" '!seen[$1]++ {
 		print $1 ":" conf
@@ -332,6 +368,7 @@ declaration_tips() (
 				named(branch)
 				bare = branch
 				while (sub(/_$/, "", bare)) named(bare)
+				while (sub(/^_/, "", branch)) named(branch)
 			}' <(printf '%s\n' "$refs") -
 )
 
@@ -339,9 +376,46 @@ require_confirmation() {
 	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
 }
 
+fetch_new_branches() {
+	local refs live attempt
+	live=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null) ||
+		base_fail "can't list $base_remote's branches; one may name another base"
+	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3)' "refs/remotes/$base_remote")
+	[ -n "$(awk '
+		{ line = $1 " " $2; sub(/ refs\/heads\//, " ", line) }
+		NR == FNR { held[line] = 1; next }
+		!(line in held)' <(printf '%s\n' "$refs") <(printf '%s\n' "$live"))" ] || return 0
+	for attempt in 0 1 2 3 4 5; do
+		[ "$attempt" = 0 ] || sleep "0.0$((RANDOM % 9 + 1))"
+		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --prune --no-prune-tags --no-write-fetch-head --recurse-submodules=no \
+			"$base_remote" >/dev/null 2>&1 </dev/null && return 0
+	done
+	base_fail "can't fetch $base_remote's new branches, and one may name another base; run git remote prune $base_remote, then git fetch $base_remote"
+}
 check_fetched_bases() {
-	local oid branch base by broken text tips remote
-	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	local oid branch base by broken text refs tips remote other=''
+	local fix="run git remote set-branches $base_remote '*' && git fetch $base_remote, or add 'Base branch: $default' to AGENTS.md on $base_remote/$default"
+	if [ -z "${allowed+x}" ] && full_clone; then
+		fetch_new_branches
+		refs=$(branch_tips --fetched) ||
+			base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	elif refs=$(branch_tips); then
+		other=$(awk 'NF { print $1 }' <<<"$refs" | git cat-file --batch-check 2>/dev/null | awk '$2 == "missing"')
+	else
+		other=missing refs=$(branch_tips --fetched) ||
+			base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	fi
+	if [ -n "$other" ]; then
+		other="this clone lacks some $base_remote branches, and one may name another base; $fix"
+	elif unreadable "$refs"; then
+		other="can't read the settings or notes on some $base_remote branches, and one may name another base; let Git fetch missing objects, or add 'Base branch: $default' to AGENTS.md on $base_remote/$default"
+	fi
+	if [ -n "$other" ]; then
+		[ "$pin" = --gate ] && has "$default_oid" || base_fail "$other"
+		echo "base-branch: $other" >&2
+		incomplete=1
+	fi
+	tips=$(declaration_tips "$refs") || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
 	while read -r oid branch; do
 		[ -n "$oid" ] || continue
 		declared "$oid:"
@@ -357,6 +431,12 @@ check_fetched_bases() {
 		fi
 		require_confirmation "$base_remote/$branch"
 	done <<<"$tips"
+	if [ -n "$refs" ] && ! has "$default_oid"; then
+		other=$(awk -v conf="$conf" '{ print $1 ":" conf, $2 }' <<<"$refs" |
+			git cat-file --batch-check='%(objecttype) %(rest)' 2>/dev/null | awk '$1 == "blob" && !n++ { print $2 }')
+		[ -z "$other" ] ||
+			echo "base-branch: using $default, which has no $conf; $base_remote/$other has one. If $other is the base, add 'Base branch: $other' to AGENTS.md on $base_remote/$default" >&2
+	fi
 }
 
 checkout_warning_only() {
@@ -414,7 +494,7 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
-	local merge_target=''
+	local merge_target='' incomplete=''
 	case ${1-} in
 	--settings) only=1 ;;
 	--merge) if [ "$#" = 1 ]; then pin=$1; else pin=--gate merge_target=$2; fi ;;
@@ -426,12 +506,17 @@ resolve_base() {
 	one_remote
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	if [ -n "$default_oid" ]; then
+		local allowed=${GIT_ALLOW_PROTOCOL-any}
 		local -x GIT_ALLOW_PROTOCOL=''
 	elif ! ask_default "${1-}"; then
 		if [[ ${2-} == --offline-if-absent ]] && ! in_use; then return 0; fi
 		base_fail "can't tell the base branch: $base_remote didn't name its default branch"
 	else
 		see_default
+	fi
+	[ "$given" = "$default" ] || no_dead_link
+	if [ "$given" != "$default" ] && ! has "$default_oid" && unreadable "$default_oid"; then
+		base_fail "can't read the settings or notes on $base_remote/$default; let Git fetch missing objects"
 	fi
 	case ${1-} in
 	--rules | --sandbox | --preflight | --onboard) ;;
@@ -441,7 +526,10 @@ resolve_base() {
 				base_fail "can't fetch $base_remote/$base; $(fetch_hint "$base")"
 		fi ;;
 	esac
-	! settings_base || return 0
+	if [ -z "${allowed+x}" ] && ! in_use && notes_base "$default_oid:" && valid_branch "$base" && unreadable "$(tip_of "$base")"; then
+		base_fail "can't read the settings or notes on $base_remote/$base; let Git fetch missing objects"
+	fi
+	! settings_base || return $((incomplete ? 3 : 0))
 	if notes_base "$default_oid:"; then
 		[ -z "$only" ] || return 0
 		by=$mainwt/${by##*:}
