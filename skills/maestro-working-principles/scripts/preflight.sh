@@ -41,27 +41,20 @@ else
 	warn "$forge"
 fi
 
-found=$(bash "$scripts/resolve-base.sh" 2>&1)
-rc=$? base=''
-if [[ $rc == 0 ]]; then
-	base=${found##*$'\n'}
-	warn_lines <<<"${found%"$base"}"
-	base=${base%% *}
+if found=$(bash "$scripts/resolve-base.sh" --rules 2>&1); then
+	resolved=${found##*$'\n'}
+	warn_lines <<<"${found%"$resolved"}"
+	base=${resolved%% *} sha=${resolved#* }
 	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
-else
-	warn_lines <<<"$found"
-fi
-if [[ -n $base ]]; then
 	printf 'base=%s\n' "$base"
 	printf -v quoted %q "$base"
-	if ! sha=$(git rev-parse --verify -q "refs/remotes/origin/$base^{commit}" ||
-		git rev-parse --verify -q "refs/heads/$base^{commit}"); then
-		warn "Base missing locally. Run git fetch origin $quoted:refs/remotes/origin/$quoted."
-	elif ! issue=$(bash "$scripts/check-main.sh" "$base" "$sha"); then
+	if ! issue=$(bash "$scripts/check-main.sh" "$base" "$sha"); then
 		warn "${issue:-Cannot verify branch history. Check for a shallow clone.}"
 	elif ! git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
 		warn "HEAD lacks the latest $base. On a ticket branch run sync-main.sh $quoted."
 	fi
+else
+	warn_lines <<<"$found"
 fi
 
 if ! command -v playwright-cli >/dev/null 2>&1; then
