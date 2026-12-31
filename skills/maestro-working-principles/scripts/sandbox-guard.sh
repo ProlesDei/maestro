@@ -135,7 +135,8 @@ norm() { # absolute path with ., .. and // dropped
 file_uri() { case $1 in [Ff][Ii][Ll][Ee]:/*) return 0 ;; *) return 1 ;; esac; }
 
 resolve() { # absolute, physical path; parts that don't exist yet are kept as written
-	local p=$1 decoded='' hex byte LC_ALL=C
+	local p=$1 decoded='' hex byte cwd lexical LC_ALL=C
+	local -a starts
 	if file_uri "$p"; then
 		p=${p#*:}
 		p=${p%%[?#]*}
@@ -155,13 +156,23 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 		p=$decoded$p
 	fi
 	case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
-	case $p in /*) ;; *) p=$PWD/$p ;; esac
-	paths=()
-	norm "$p" lexical || return 1
-	norm "$p" physical || return 1
-	case $p/ in
-		*/../*) norm "${paths[0]}" physical ;;
+	case $p in
+		/*) starts=("$p") ;;
+		*)
+			cwd=$(pwd -P && printf .) || return 1
+			cwd=${cwd%$'\n'.}
+			starts=("$PWD/$p" "$cwd/$p")
+			;;
 	esac
+	paths=()
+	for p in "${starts[@]}"; do
+		norm "$p" lexical || return 1
+		lexical=${paths[${#paths[@]}-1]}
+		norm "$p" physical || return 1
+		case $p/ in
+			*/../*) norm "$lexical" physical || return 1 ;;
+		esac
+	done
 }
 
 entry_path() { case $1 in /* | \~ | \~/*) return 0 ;; *) return 1 ;; esac; }

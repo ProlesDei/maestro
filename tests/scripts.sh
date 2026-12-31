@@ -500,6 +500,11 @@ ln -s "$s/prod/live" "$s/sg/sub/db:latest"
 ln -s ../prod/future "$s/sg/future"
 ln -s loop "$s/sg/sub/loop"
 ln -s "$s/sg/sub" "$s/safe"
+mkdir -p "$s/sg/base/work"
+ln -s base/work "$s/sg/cwd"
+ln -s ../sub/daily "$s/sg/base/away"
+ln -s "$s/prod/live" "$s/sg/base/live"
+ln -s "$s/prod/live" "$s/sg/side"
 git -C "$s/sg" remote add origin .
 save_lists() { git -C "$s/sg" add -A && git -C "$s/sg" commit -qm lists; }
 printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
@@ -525,6 +530,16 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	sgr HOME="$s" APP_DATA="$a" DB_URL="$d" bash "$sg" -- sh -c 'echo RAN'
 	if [ $? = 1 ] && ! grep -q RAN "$s/out" && last "sandbox: refused" && grep -q 'Production data entry' "$s/err" &&
 		! grep -qF -e "$a" -e "$d" "$s/err"; then ok "sandbox-guard: refuses $name"; else bad "sandbox-guard: refuses $name"; fi
+done
+for case in "enters production from the physical directory|cwd|../away/../live|1" "enters production from the physical directory when it starts there|base/work|../away/../live|1" \
+	"enters production from the logical directory|cwd|../side|1" "stays safe from both directories|cwd|../away/../test|0"; do
+	IFS='|' read -r name dir a want <<<"$case"
+	(cd "$s/sg/$dir" && env PWD="$s/sg/$dir" APP_DATA="$a" DB_URL=zz9 bash "$sg" -- echo RAN) >"$s/out" 2>"$s/err"
+	code=$?
+	if [ "$want" = 1 ]; then ran='' end='sandbox: refused'; else ran=RAN end='sandbox: ok APP_DATA DB_URL'; fi
+	if [ "$code" = "$want" ] && [ "$(cat "$s/out")" = "$ran" ] && last "$end"; then
+		ok "sandbox-guard: exit $want when a relative path $name"
+	else bad "sandbox-guard: exit $want when a relative path $name"; fi
 done
 sgr APP_DATA="file://$s/safe/new%20file" DB_URL=zz9 bash "$sg" -- echo RAN
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
