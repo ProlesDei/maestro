@@ -506,6 +506,7 @@ ln -s ../sub/daily "$s/sg/base/away"
 ln -s "$s/prod/live" "$s/sg/base/live"
 ln -s "$s/prod/live" "$s/sg/side"
 ln -s "$s/prod/live" "$s/sg/sub/file:live"
+ln -s "$s/prod/live" "$s/sg/sub/daily/live"
 git -C "$s/sg" remote add origin .
 save_lists() { git -C "$s/sg" add -A && git -C "$s/sg" commit -qm lists; }
 printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
@@ -529,6 +530,13 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	"a file URI with a backslash before ..|file://$s/sg/sub/x\\..\\chain|zz9" \
 	"a relative file URI|file:chain?mode=ro|zz9" "a relative file URI in a directory|file:daily/db%3Alatest?mode=ro|zz9" \
 	"a relative file URI with ..|file:../../alias?mode=ro|zz9" "a symlink whose name starts with file:|file:live|zz9" \
+	"a relative file URI with an empty segment before an encoded ..|file:daily//%2e%2e/live?mode=ro|zz9" \
+	"a relative file URI with a backslash|file:daily\\live?mode=ro|zz9" \
+	"a file URI after a space|  file://$s/alias|zz9" "a file URI before a space|file://$s/alias |zz9" \
+	"a relative SQLite URL|sqlite:///../../prod/db/app.db|zz9" "an absolute SQLite URL|sqlite:///$s/alias|zz9" \
+	"a relative SQLite URL with a query|sqlite:///chain?mode=ro|zz9" "a SQLite URL with a driver|sqlite+aiosqlite:///chain|zz9" \
+	"an encoded SQLite URL|sqlite3:%63hain|zz9" "a relative JDBC SQLite URL|jdbc:sqlite:../../alias|zz9" \
+	"an absolute JDBC SQLite URL|jdbc:sqlite:$s/alias|zz9" "a JDBC SQLite file URI|JDBC:SQLite:file:chain?mode=ro|zz9" \
 	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
 	"a production database URL with a port|$tmpd|postgresql://u:pw@DB.example.invalid:5432/app?sslmode=require" \
 	"a production database URL with a port and no scheme|$tmpd|db.example.invalid:5432/app" "a production bucket|$tmpd|s3://prod-bucket/k"; do
@@ -551,7 +559,8 @@ sgr APP_DATA="file://$s/safe/new%20file" DB_URL=zz9 bash "$sg" -- echo RAN
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 	ok "sandbox-guard: passes a file URI through a safe symlink"
 else bad "sandbox-guard: passes a file URI through a safe symlink"; fi
-for a in "file:new.db?mode=rwc" "file://$s/sg/sub//../new"; do
+for a in "file:new.db?mode=rwc" "file://$s/sg/sub//../new" "sqlite:///new.db?mode=rwc" "sqlite:///$s/safe/new.db" \
+	"jdbc:sqlite:new.db" "jdbc:sqlite:file:new.db?mode=rwc" "sqlite://" "sqlite:///:memory:"; do
 	sgr APP_DATA="$a" DB_URL=zz9 bash "$sg" -- echo RAN
 	if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 		ok "sandbox-guard: passes a safe ${a##*"$s"}"

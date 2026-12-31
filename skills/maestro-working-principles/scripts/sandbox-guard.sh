@@ -132,7 +132,17 @@ norm() { # absolute path with ., .. and // dropped
 	paths+=("$out/")
 }
 
-file_uri() { case $1 in [Ff][Ii][Ll][Ee]:*) return 0 ;; *) return 1 ;; esac; }
+clean() {
+	u=${1//[$'\t\r\n']/}
+	u=${u#"${u%%[![:space:][:cntrl:]]*}"}
+	u=${u%"${u##*[![:space:][:cntrl:]]}"}
+}
+
+file_uri() {
+	local u
+	clean "$1"
+	case $u in [Ff][Ii][Ll][Ee]:*) return 0 ;; *) return 1 ;; esac
+}
 
 uri_path() {
 	p=${1#*:}
@@ -171,9 +181,14 @@ decode() {
 	p=$out$p
 }
 
+real_dir() {
+	cwd=$(pwd -P && printf .) || return 1
+	cwd=${cwd%$'\n'.}
+}
+
 resolve() { # absolute, physical path; parts that don't exist yet are kept as written
-	local p=$1 cwd lexical slash='\' LC_ALL=C
-	local -a readings starts
+	local p=$1 u cwd dir lexical slash='\' LC_ALL=C
+	local -a readings starts urls
 	readings=()
 	starts=()
 	if file_uri "$1"; then
@@ -181,12 +196,26 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 		uri_path "$1"
 		decode || return 1
 		readings+=("$p")
-		p=${1//[$'\t\r\n']/}
-		p=${p//"$slash"//}
+		clean "$1"
+		p=${u//"$slash"//}
 		uri_path "$p"
-		url_dots
-		decode || return 1
-		readings+=("$p")
+		urls=("/${p#/}")
+		case $p in
+			/*) ;;
+			*)
+				real_dir || return 1
+				for dir in "$PWD" "$cwd"; do
+					dir=${dir%/}
+					dir=${dir//[%]/%25}
+					urls+=("$dir/$p")
+				done
+				;;
+		esac
+		for p in "${urls[@]}"; do
+			url_dots
+			decode || return 1
+			readings+=("$p")
+		done
 	else
 		case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
 		readings=("$p")
@@ -195,8 +224,7 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 		case $p in
 			/*) starts+=("$p") ;;
 			*)
-				cwd=$(pwd -P && printf .) || return 1
-				cwd=${cwd%$'\n'.}
+				real_dir || return 1
 				starts+=("$PWD/$p" "$cwd/$p")
 				;;
 		esac
@@ -226,6 +254,21 @@ overlaps() { # one path equals the other or sits inside it
 			case $a in "$b"*) return 0 ;; esac
 			case $b in "$a"*) return 0 ;; esac
 		done
+	done
+	return 1
+}
+
+reaches() {
+	local u path
+	if value_path "$1" && overlaps "$1" "$2"; then return 0; fi
+	clean "$1"
+	[[ $u =~ ^([Jj][Dd][Bb][Cc]:)?[Ss][Qq][Ll][Ii][Tt][Ee][A-Za-z0-9+._-]*: ]] || return 1
+	u=${u#"${BASH_REMATCH[0]}"}
+	u=${u%%\?*}
+	u=${u#"${u%%[!/]*}"}
+	case $u in '' | :memory:) return 1 ;; esac
+	for path in "$u" "/$u" "file:$u" "file:/$u"; do
+		if overlaps "$path" "$2"; then return 0; fi
 	done
 	return 1
 }
@@ -266,7 +309,7 @@ for name in ${vars[@]+"${vars[@]}"}; do
 		hit=
 		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
 			hit=1
-		elif { entry_path "$entry" || file_uri "$entry"; } && value_path "$val" && overlaps "$val" "$entry"; then
+		elif { entry_path "$entry" || file_uri "$entry"; } && reaches "$val" "$entry"; then
 			hit=1
 		fi
 		if [ -n "$hit" ]; then
