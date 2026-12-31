@@ -39,6 +39,11 @@ source "$scripts/resolve-base.sh"
 unverified() {
 	[[ -z ${GH_REPO+x} ]] || refuse_repo "cannot verify GH_REPO against $base_remote"
 	[[ $(git remote 2>/dev/null) != *$'\n'* ]] || refuse_repo "cannot select a GitHub repository for $base_remote"
+	if [[ -n $url ]]; then
+		[[ $(git remote get-url --all "$base_remote" 2>/dev/null) == "$url" &&
+			$(git remote get-url --push --all "$base_remote" 2>/dev/null) == "$url" ]] ||
+			refuse_repo "cannot verify a single fetch and push target for $base_remote"
+	fi
 	exit 0
 }
 url=$(git remote get-url "$base_remote" 2>/dev/null) || unverified
