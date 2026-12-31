@@ -55,9 +55,7 @@ elif [ ! -f "$notes" ]; then
 	exit 2
 fi
 
-lines() { # lines <name> [<file>]: every value on lines "<name>: ..." (a "- " or "* " bullet allowed)
-	sed -n "s/^[[:space:]]*[-*]\{0,1\}[[:space:]]*$1:[[:space:]]*//p" ${2+"$2"} | tr -d '`\r'
-}
+source "$(dirname "$0")/sandbox-lines.sh" || exit 1
 field() {
 	[ -n "$notes" ] || return 0
 	lines "$1" "$notes"

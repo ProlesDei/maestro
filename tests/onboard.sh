@@ -240,6 +240,40 @@ done
 lacks '### Ticket:'
 echo 'ok: onboarding drafts gaps without running project commands or making network writes'
 
+git init -q -b trunk "$s/labels"
+cd "$s/labels"
+git remote add origin .
+mkdir .maestro
+echo ok >"$s/mode"
+cat >"$conf" <<'RULES'
+Settings format: 2
+Accepted gap: hosted CI
+Accepted gap: tests
+Accepted gap: staging
+RULES
+cat >AGENTS.md <<'NOTES'
+Board: local
+Start the app: make start
+Sensitive paths: auth
+Critical flows: sign in
+**Sandbox env**: none
+**Production data**: none
+NOTES
+git add AGENTS.md "$conf"
+git -c user.name=t -c user.email=t@t commit -qm bold
+rc=0
+bash "$wp/scripts/sandbox-guard.sh" >"$s/out" 2>"$s/err" || rc=$?
+[ "$rc" = 3 ] && grep -qx 'sandbox: undeclared' "$s/err" || fail 'guard accepted bold labels'
+run 1
+has 'missing: agent notes'
+has 'Document Sandbox env, Production data.'
+printf '%s\n' '- Sandbox env: none' '* Production data: none' >>AGENTS.md
+git -c user.name=t -c user.email=t@t commit -qam bullets
+bash "$wp/scripts/sandbox-guard.sh" >"$s/out" 2>"$s/err" || fail 'guard rejected bullets'
+run 0
+has 'ok: agent notes'
+echo 'ok: onboarding and the sandbox guard reject bold labels and accept bullets'
+
 git init -q -b "team's-main" "$s/upstream"
 git -C "$s/upstream" config uploadpack.allowFilter true
 git -C "$s/upstream" -c user.name=t -c user.email=t@t commit -q --allow-empty -m initial
@@ -307,3 +341,29 @@ for filter in tree:0 tree:1 blob:none; do
 	[ "$(git count-objects -v)" = "$objects" ] || fail "fetched missing objects for $filter"
 done
 echo 'ok: missing commits, trees and blobs stay unknown without fetching'
+
+echo 'Base branch: fallback' >"$s/upstream/AGENTS.md"
+git -C "$s/upstream" add AGENTS.md
+git -C "$s/upstream" -c user.name=t -c user.email=t@t commit -qm notes
+git -C "$s/upstream" branch fallback
+git clone -q --no-local --filter=blob:none --no-checkout "$s/upstream" "$s/incomplete"
+cd "$s/incomplete"
+git hash-object -w "$s/upstream/AGENTS.md" >/dev/null
+mkdir .maestro
+cat >"$conf" <<'RULES'
+Settings format: 2
+Accepted gap: hosted CI
+Accepted gap: tests
+Accepted gap: staging
+Accepted gap: agent notes
+RULES
+echo ok >"$s/mode"
+objects=$(git count-objects -v)
+run 1
+has 'unknown: protected base branch'
+has 'unknown: same notes on default and base'
+lacks 'protected fallback'
+run 1 --template
+lacks 'Base branch:'
+[ "$(git count-objects -v)" = "$objects" ] || fail 'fetched missing settings'
+echo 'ok: unreadable settings prevent a fallback to the base in the notes'

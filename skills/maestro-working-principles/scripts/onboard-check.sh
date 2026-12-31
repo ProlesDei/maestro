@@ -7,6 +7,7 @@ scripts=$(cd "$(dirname "$0")" && pwd -P)
 root=$(git rev-parse --show-toplevel 2>/dev/null) || usage
 cd "$root" || usage
 source "$scripts/resolve-base.sh" || exit 1
+source "$scripts/sandbox-lines.sh" || exit 1
 : "${conf:?}" "${base_remote:?}"
 
 default='' default_oid=''
@@ -15,16 +16,26 @@ if ! learn_default || ! valid_branch "$default"; then
 	default=$(gh api --method GET 'repos/{owner}/{repo}' 2>/dev/null | jq -r '.default_branch // empty')
 	valid_branch "$default" || default=''
 fi
-base=''
-if [ -n "$default_oid" ] && GIT_ALLOW_PROTOCOL='' git ls-tree "$default_oid" -- "$conf" AGENTS.md CLAUDE.md >/dev/null 2>&1; then
-	GIT_ALLOW_PROTOCOL='' declared "$default_oid:"
-	if [ -n "$broken" ] && [ -z "$base" ]; then default_oid=''; fi
-else
-	default_oid=''
+base='' broken=''
+if [ -n "$default_oid" ]; then
+	if GIT_ALLOW_PROTOCOL='' git ls-tree "$default_oid" -- "$conf" AGENTS.md CLAUDE.md >/dev/null 2>&1; then
+		GIT_ALLOW_PROTOCOL='' declared "$default_oid:"
+	else
+		broken=$conf
+	fi
+elif [ $# = 0 ]; then
+	broken=$conf
 fi
-if [ -z "$base" ] || [ "$base" = "$default" ]; then
+if [ -z "$broken" ] && { [ -z "$base" ] || [ "$base" = "$default" ]; }; then
 	declared ./
 	base=${base:-$default}
+fi
+if [ -n "$broken" ]; then
+	base=''
+	if [ $# = 1 ]; then
+		echo "unknown: base branch (cannot read $broken)" >&2
+		exit 1
+	fi
 fi
 
 manager=npm
@@ -138,7 +149,9 @@ report "$state" staging 'Document staging access' 'Let QA verify a release away 
 
 protection() {
 	local branch=$1 encoded result state=unknown
-	if [ -n "$branch" ]; then
+	if [ -z "$branch" ]; then
+		local accepted=''
+	else
 		encoded=$(jq -nr --arg branch "$branch" '$branch | @uri')
 		if result=$(gh api --method GET "repos/{owner}/{repo}/branches/$encoded" 2>/dev/null); then
 			case $(jq -r '.protected | booleans' <<<"$result" 2>/dev/null) in true) state=ok ;; false) state=missing ;; esac
@@ -151,14 +164,21 @@ protection() {
 protection "$default" 'default branch'
 if [ "$base" != "$default" ]; then protection "$base" 'base branch'; fi
 
-notes=''
+notes='' sandbox_notes=''
 for f in AGENTS.md CLAUDE.md; do
-	[ ! -f "$f" ] || notes=$notes$'\n'$(<"$f")
+	[ -f "$f" ] || continue
+	sandbox_notes=${sandbox_notes:-$f}
+	notes=$notes$'\n'$(<"$f")
 done
 missing=''
 for key in Board 'Start the app' 'Sandbox env' 'Production data' 'Sensitive paths' 'Critical flows'; do
-	case $key in 'Sandbox env' | 'Production data') [ -z "$(get "$key")" ] || continue ;; esac
-	grep -Eiq "^[#*[:space:]-]*(The )?${key}[*]*:[*[:space:]]*[^[:space:]*]" <<<"$notes" || missing="${missing:+$missing, }$key"
+	case $key in
+	'Sandbox env' | 'Production data')
+		[ -z "$(get "$key")" ] || continue
+		if [ -n "$sandbox_notes" ] && lines "$key" "$sandbox_notes" | grep -q '[^[:space:]]'; then continue; fi ;;
+	*) grep -Eiq "^[#*[:space:]-]*(The )?${key}[*]*:[*[:space:]]*[^[:space:]*]" <<<"$notes" && continue ;;
+	esac
+	missing="${missing:+$missing, }$key"
 done
 state=ok
 if [ -n "$missing" ]; then state=missing; fi
