@@ -258,7 +258,7 @@ merged_base() {
 }
 
 require_confirmation() {
-	if [ -n "$merge_head" ]; then
+	if [ -n "$merge_head" ] && [ "$merge_target" = "$default" ]; then
 		repair=$(merged_base) || repair=''
 		merge_head=''
 	fi
@@ -340,10 +340,10 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
-	local merge_head='' repair=''
+	local merge_head='' merge_target='' repair=''
 	case ${1-} in
 	--settings) only=1 ;;
-	--merge) merge_head=$2 ;;
+	--merge) merge_head=$2 merge_target=$3 ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;

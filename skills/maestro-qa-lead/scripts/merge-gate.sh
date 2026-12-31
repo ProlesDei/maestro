@@ -51,10 +51,9 @@ fields=state,headRefOid,baseRefName,isCrossRepository,mergeCommit
 view=$(maestro_pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
 head=$(jq -r .headRefOid <<<"$view")
 [[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
-candidate=''
-if jq -e '.state == "OPEN" and .isCrossRepository == false' <<<"$view" >/dev/null; then candidate=$head; fi
+target=$(jq -r 'select(.state == "OPEN" and .isCrossRepository == false) | .baseRefName' <<<"$view")
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
-trusted=$(resolve_base --merge "$candidate") || {
+trusted=$(resolve_base --merge "$head" "$target") || {
 	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
 	die 6 "no trusted base branch"
 }
