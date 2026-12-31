@@ -41,17 +41,20 @@ else
 	warn "$forge"
 fi
 
-if found=$(bash "$scripts/resolve-base.sh" --rules 2>&1); then
+source "$scripts/resolve-base.sh"
+if found=$(resolve_base --preflight 2>&1); then
 	resolved=${found##*$'\n'}
 	warn_lines <<<"${found%"$resolved"}"
 	base=${resolved%% *} sha=${resolved#* }
 	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
 	printf 'base=%s\n' "$base"
-	printf -v quoted %q "$base"
-	if ! issue=$(bash "$scripts/check-main.sh" "$base" "$sha"); then
-		warn "${issue:-Cannot verify branch history. Check for a shallow clone.}"
-	elif ! git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
-		warn "HEAD lacks the latest $base. On a ticket branch run sync-main.sh $quoted."
+	if [[ $sha != - ]]; then
+		if ! issue=$(bash "$scripts/check-main.sh" "$base" "$sha"); then
+			warn "${issue:-Cannot verify branch history. Check for a shallow clone.}"
+		elif ! git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+			printf -v quoted %q "$base"
+			warn "HEAD lacks the latest $base. On a ticket branch run sync-main.sh $quoted."
+		fi
 	fi
 else
 	warn_lines <<<"$found"

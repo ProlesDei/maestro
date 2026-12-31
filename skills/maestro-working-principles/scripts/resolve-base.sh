@@ -195,7 +195,7 @@ fetch_tip() {
 	git symbolic-ref -q "refs/remotes/$base_remote/$1" >/dev/null 2>&1 && base_fail "$base_remote/$1 is a symbolic ref"
 	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" \
 		"+refs/heads/$1:refs/remotes/$base_remote/$1" >/dev/null 2>&1 </dev/null ||
-		base_fail "can't fetch $base_remote/$1 to read its settings; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
+		base_fail "can't fetch $base_remote/$1; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
 }
 
 emit_base() {
@@ -205,9 +205,13 @@ emit_base() {
 	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
 	if [ -n "$pin" ]; then
 		if [ "$branch" != "$default" ]; then
-			[ "$pin" = --rules ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
+			[ "$pin" != --sandbox ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
 				base_fail "no $base_remote/$branch to read; run git fetch $base_remote $branch:refs/remotes/$base_remote/$branch"
-			fetch_tip "$branch"
+			if ! (fetch_tip "$branch"); then
+				[ "$pin" = --preflight ] || exit 9
+				echo "$branch -"
+				return 0
+			fi
 			oid=$(tip_of "$branch")
 		fi
 		[ -n "$oid" ] || base_fail "no $base_remote/$branch to read"
@@ -221,23 +225,25 @@ emit_base() {
 
 declaration_tips() (
 	set -o pipefail
-	local files found
-	files=$(
-		git for-each-ref --format='%(objectname) %(refname:strip=2) %(symref)' "refs/remotes/$base_remote" |
-			awk -v conf="$conf" -v skip="$default_oid" 'NF == 2 && $1 != skip && !seen[$1]++ {
-				print $1 ":" conf, $1, $2, 1
-				print $1 ":AGENTS.md", $1, $2, 2
-				print $1 ":CLAUDE.md", $1, $2, 3
-			}' |
-			git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype) %(rest)' |
-			awk '$2 == "blob" && $3 ~ /^[0-9a-f]+$/ {print $1, $3, $4, $5}'
-	) || return 1
-	[ -n "$files" ] || return 0
-	found=$(awk '!seen[$1]++ {print $1}' <<<"$files" | git cat-file --batch |
-		LC_ALL=C awk '{gsub(/\r/, ""); if (index($0, "Base branch")) found=1} END {print found}') || return 1
-	[ -n "$found" ] || return 0
-	awk '{ files[$2] = files[$2] $4 $1; ref[$2] = $3 }
-		END { for (tip in files) if (!seen[files[tip]]++) print tip, ref[tip] }' <<<"$files"
+	local refs
+	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote" |
+		awk -v skip="$default_oid" 'NF == 2 && $1 != skip {print $1, $2}') || return 1
+	[ -n "$refs" ] || return 0
+	awk -v conf="$conf" '!seen[$1]++ {
+		print $1 ":" conf
+		print $1 ":AGENTS.md"
+		print $1 ":CLAUDE.md"
+	}' <<<"$refs" |
+		git cat-file --follow-symlinks --batch-check |
+		awk '$2 == "blob" && $1 ~ /^[0-9a-f]+$/ && !seen[$1]++ {print $1}' |
+		git cat-file --batch |
+		LC_ALL=C awk '
+			NR == FNR { tip[$2] = $1; next }
+			{ gsub(/[\140\r]/, "") }
+			sub(/^[ \t]*[-*]?[ \t]*Base branch[ \t]*:[ \t]*/, "") && $1 in tip {
+				print tip[$1], $1
+				delete tip[$1]
+			}' <(printf '%s\n' "$refs") -
 )
 
 unconfirmed() {
@@ -245,17 +251,22 @@ unconfirmed() {
 }
 
 check_fetched_bases() {
-	local oid ref base by broken text tips
-	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; fetch $base_remote and retry"
-	while read -r oid ref; do
+	local oid branch base by broken text tips remote
+	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	while read -r oid branch; do
 		[ -n "$oid" ] || continue
 		declared "$oid:"
-		[ -n "$base" ] && [ "$base" != "$default" ] || continue
-		if has "$default_oid"; then
-			[ -z "$broken" ] || continue
-			[ "$ref" != "$base_remote/$base" ] || ! on_base "$base" || continue
+		[ "$base" = "$branch" ] || continue
+		if has "$default_oid" && { [ -n "$broken" ] || on_base "$branch"; }; then continue; fi
+		remote=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" "refs/heads/$branch" 2>/dev/null </dev/null) ||
+			base_fail "can't verify $base_remote/$branch; run git fetch --prune $base_remote and retry"
+		[ -n "$remote" ] || continue
+		if [ "${remote%%[[:space:]]*}" != "$oid" ]; then
+			fetch_tip "$branch"
+			declared "$(tip_of "$branch"):"
+			[ "$base" = "$branch" ] || continue
 		fi
-		unconfirmed "$ref"
+		unconfirmed "$base_remote/$branch"
 	done <<<"$tips"
 }
 
@@ -279,6 +290,8 @@ settings_base() {
 			[ "$hidden" != "$conf" ] || ! at "$tip:" "$conf" || file_base >/dev/null
 			base_fail "$base_remote/$default's $hidden may hide its base branch"
 		fi
+		trusted=$default trusted_by=default
+	elif [ "$given" = "$default" ]; then
 		trusted=$default trusted_by=default
 	else
 		trusted=$default trusted_by=default
@@ -307,7 +320,7 @@ resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
 	case ${1-} in
 	--settings) only=1 ;;
-	--sandbox | --rules) pin=$1 ;;
+	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;
 	esac
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
@@ -321,6 +334,8 @@ resolve_base() {
 		[ -z "$only" ] || return 0
 		by=$mainwt/${by##*:}
 		valid_notes
+	elif [ "$given" = "$default" ]; then
+		base=$default by=default
 	else
 		check_fetched_bases
 		if notes_base "$mainwt/" && valid_branch "$base" && [ "$base" != "$default" ] && ! on_base "$base"; then
