@@ -53,6 +53,7 @@ command_for() {
 test_cmd=$(command_for test)
 if [ $# = 1 ]; then
 	cat "$scripts/../references/project.conf" || exit 1
+	if [ "$base" = main ]; then base=development; fi
 	if [ -n "$base" ]; then
 		printf 'Base branch: %s\n' "$base" | LC_ALL=C sed -e "s/'/\\\\x27/g" -e 's/"/\\x22/g' -e 's/`/\\x60/g'
 	fi

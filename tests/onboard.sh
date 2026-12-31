@@ -33,12 +33,20 @@ cd "$s/project"
 conf=.maestro/project.conf
 mkdir .maestro
 fail() { echo "FAIL $*"; cat "$s/out" "$s/err"; exit 1; }
+check_template_base() {
+	local base
+	base=$(bash "$wp/scripts/setting.sh" get --file "$1" 'Base branch') || fail 'invalid template base'
+	if [ -n "$base" ] && grep '^Banned:' "$1" | grep -Fq "PRs targeting $base "; then
+		fail 'template bans PRs into its own base'
+	fi
+}
 run() {
 	local want=$1 rc=0
 	shift
 	bash "$wp/scripts/onboard-check.sh" "$@" >"$s/out" 2>"$s/err" || rc=$?
 	[ "$rc" = "$want" ] || fail "exit $rc, want $want"
 	[ ! -e "$s/unexpected" ] || fail "unexpected gh call"
+	if [ "$rc" = 0 ] && [ "${1-}" = --template ]; then check_template_base "$s/out"; fi
 }
 has() { grep -qF -- "$1" "$s/out" || fail "missing $1"; }
 lacks() { if grep -qF -- "$1" "$s/out"; then fail "unexpected $1"; fi; }
@@ -56,6 +64,11 @@ git remote set-url origin "$s/unavailable"
 run 0 --template
 has 'Base branch: trunk'
 git remote set-url origin "$s/source"
+git -C "$s/source" switch -qc main
+run 0 --template
+has 'Base branch: development'
+has 'PRs targeting main'
+git -C "$s/source" switch -q trunk
 run 0 --template
 has 'Base branch: trunk'
 lacks 'Unit tests:'
@@ -79,6 +92,9 @@ echo 'ok: settings alone carry required tests, proof and the paid API ban'
 
 cp "$wp/references/release.conf" "$conf"
 check_file
+check_template_base "$conf"
+grep -qx 'Base branch: development' "$conf"
+echo 'ok: templates never ban PRs into their own base'
 grep -qx 'Check: pnpm check:fast' "$conf"
 if grep -q '^Check: pnpm check ' "$conf"; then fail 'conditional check in command list'; fi
 grep -q '^Banned: .*main' "$conf"
