@@ -110,7 +110,7 @@ refuse "$workflow" start APP-42 </dev/null
 guard=$repo/skills/maestro-working-principles/scripts/on-github.sh
 status=0
 output=$(bash "$guard" test 2>&1) || status=$?
-[[ $status == 7 && $output == *"cannot verify GH_REPO"* && ! -e $HOME/calls ]]
+[[ $status == 10 && $output == *"cannot verify GH_REPO"* && $output != *"by hand"* && ! -e $HOME/calls ]]
 (unset GH_REPO; bash "$guard" test)
 echo broken >"$scripts/workflow"
 refuse "$scripts/preflight.sh"

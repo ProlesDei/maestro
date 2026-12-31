@@ -9,6 +9,7 @@
 # 7: origin isn't on GitHub or gh is missing (on-github.sh).
 # Exit 8 leaves the PR open for an outside merger named in the base's
 # settings or notes. Exit 9 stops before merge on a settings error.
+# Exit 10 stops the merge until GH_REPO matches the settings remote or is unset.
 set -euo pipefail
 die() { printf 'merge-reviewed: %s\n' "${2//$'\n'/ }" >&2; exit "$1"; }
 [[ $# == 4 ]] || die 2 'usage: merge-reviewed.sh pr head base tested_base'
