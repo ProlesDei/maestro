@@ -40,8 +40,11 @@ view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "not merged:
 check_pr OPEN
 remote=$(git ls-remote origin "refs/heads/$base" 2>/dev/null) || die 6 "not merged: git ls-remote origin failed"
 remote=${remote%%$'\t'*}
+[[ -n $remote ]] || die 3 "base $base moved since QA pass: gone"
+principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
+trusted=$(bash "$principles/resolve-base.sh") || die 9 'no trusted base branch, no Post-release check'
+[[ ${trusted%% *} == "$base" ]] || die 1 "action=refuse: $base isn't the project's base branch; ${trusted%% *} is"
 if [[ $remote != "$tested_base" ]]; then
-	[[ -n $remote ]] || die 3 "base $base moved since QA pass: gone"
 	gd() { git -c diff.relative=false -c diff.external= diff --no-ext-diff --no-renames --name-only "$@" 2>/dev/null; }
 	git fetch -q origin "$remote" 2>/dev/null && git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
 		ours=$(gd "$tested_base...$head") && theirs=$(gd "$tested_base" "$remote") ||
@@ -49,7 +52,6 @@ if [[ $remote != "$tested_base" ]]; then
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
-principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 rules=$(bash "$principles/setting.sh" lines --commit "$remote" 'Merged by') || exit 9
 while IFS= read -r rule; do
 	case $rule in
@@ -68,12 +70,7 @@ while IFS= read -r rule; do
 	esac
 done <<<"$rules"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
-release_url=
-if trusted=$(bash "$principles/resolve-base.sh" "$base"); then
-	release_url=$(post_release_url "$trusted")
-else
-	echo 'merge-reviewed: no Post-release check: no trusted base branch to read it from' >&2
-fi
+release_url=$(post_release_url "$trusted")
 out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
 view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
 if [[ $(jq -r .state <<<"$view") != MERGED ]]; then

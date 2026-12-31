@@ -2,7 +2,13 @@
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	set -euo pipefail
-	bash "$(dirname "$0")/on-github.sh" pr || exit
+fi
+if [[ ${BASH_SOURCE[0]} == "$0" ]] || command -v gh >/dev/null 2>&1; then
+	maestro_target=$(bash "$(dirname "${BASH_SOURCE[0]}")/on-github.sh" pr --repo) || exit
+	if [[ -n $maestro_target ]]; then
+		export GH_HOST=${maestro_target%%/*} GH_REPO=${maestro_target#*/}
+	fi
+	unset maestro_target
 else
 	bash "$(dirname "${BASH_SOURCE[0]}")/workflow.sh" github || exit
 fi
