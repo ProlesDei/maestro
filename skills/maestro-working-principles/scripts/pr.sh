@@ -142,13 +142,9 @@ maestro_pr() (
 			echo 'pr.sh: repository overrides are not allowed' >&2
 			return 10
 		fi
-		if [[ -n $value ]]; then value=; continue; fi
-		case $arg in
-		--title | -t | --body | -b | --body-file | -F | --base | --head | --state | --limit | --json | --jq | -q | --add-label | --remove-label | --match-head-commit)
-			value=1; continue ;;
-		esac
 		if [[ $1 != create && $arg =~ ^[[:alpha:]]+:// ]]; then
 			url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
+			if [[ -n $value && ! $url =~ /pull/[0-9]+ ]]; then value=; continue; fi
 			repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
 			number=${url##*/}
 			if [[ -z ${GH_REPO-} || $arg != "${2-}" || ! $number =~ ^[0-9]+$ || $url != "https://$repo/pull/$number" ]]; then
@@ -157,6 +153,11 @@ maestro_pr() (
 			fi
 			set -- "$1" "$number" "${@:3}"
 		fi
+		if [[ -n $value ]]; then value=; continue; fi
+		case $arg in
+		--title | -t | --body | -b | --body-file | -F | --base | -B | --head | --state | --limit | --json | --jq | -q | --add-label | --remove-label | --match-head-commit)
+			value=1 ;;
+		esac
 	done
 	if [[ $1 == merge ]]; then
 		[[ ${2-} =~ ^[0-9]+$ ]] || return 2
