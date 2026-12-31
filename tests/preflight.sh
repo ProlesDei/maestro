@@ -128,8 +128,19 @@ git -C "$tmp/origin" update-ref refs/heads/dev "$(git rev-parse main)"
 git -C "$tmp/origin" config uploadpack.hideRefs refs/heads/dev
 run 0
 has "can't fetch origin/dev"
+has 'base=dev'
+lacks 'to read its settings'
 lacks 'main-only'
 lacks 'sync-main.sh'
+git checkout -qb malformed dev
+mkdir .maestro
+echo 'Round cap: bad' >.maestro/project.conf
+git add .maestro/project.conf
+git commit -qm malformed
+git update-ref refs/remotes/origin/dev HEAD
+git checkout -q ticket
+run 0
+has 'bad value for Round cap'
 git -C "$tmp/origin" config --unset uploadpack.hideRefs
 run 0
 has 'base=dev'

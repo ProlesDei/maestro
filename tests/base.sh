@@ -34,6 +34,7 @@ if [[ " \$* " == *" ls-remote --symref "* ]]; then
 	echo x >>"\$FX/asked"
 	[ "\$(wc -l <"\$FX/asked")" -le "\${ANSWERS:-99}" ] || exit 128
 fi
+if [[ \$1 == cat-file && \$2 == blob ]]; then echo x >>"\$FX/reads"; fi
 exec "$real" "\$@"
 GIT
 printf '#!/usr/bin/env bash\necho "$*" >>"$FX/curl"\nprintf 204\n' >"$root/bin/curl"
@@ -269,6 +270,64 @@ unconfirmed_integration() {
 	m checkout -q trunk
 	r bash "$wp/setting.sh" rules
 	t "trunk's settings omit the base named on development" unconfirmed_base
+}
+fetched_declarations() {
+	local alias
+	repo '' 'Base branch: development' trunk
+	m checkout -q trunk
+	r bash "$wp/resolve-base.sh"
+	t "a proposed base on the PR does not stop trunk" line "trunk default settings"
+	targets trunk
+	r bash "$prep" 1 trunk
+	t "review accepts a PR proposing the base" line stop=none
+	m checkout -q development
+	echo 'Base branch: development' >"$s/m/AGENTS.md"
+	save integration
+	m push -q origin development
+	for alias in aa-feature zz-feature; do
+		m push -q origin "development:refs/heads/$alias"
+		r bash "$wp/resolve-base.sh"
+		t "a checkout naming itself keeps the warning with $alias" line "trunk unconfirmed settings"
+		m checkout -q trunk
+		r bash "$wp/resolve-base.sh"
+		t "development still names itself with $alias" unconfirmed_base
+		m checkout -q development
+		m push -q origin --delete "$alias"
+	done
+	m checkout -q trunk
+	r bash "$wp/resolve-base.sh" trunk
+	t "an explicit default lets the fix through" line "trunk default settings"
+	r bash "$prep" 1 trunk
+	t "review can confirm the self-named base on trunk" line stop=none
+	git -C "$s/o.git" update-ref refs/heads/development "$(m rev-parse trunk)"
+	r bash "$wp/resolve-base.sh"
+	t "a stale declaration on a moved branch cannot stop trunk" line "trunk default settings"
+	m update-ref refs/remotes/origin/development development
+	git -C "$s/o.git" update-ref -d refs/heads/development
+	r bash "$wp/resolve-base.sh"
+	t "a stale ref for a deleted base cannot stop trunk" line "trunk default settings"
+}
+branch_notes_scan() {
+	local i
+	repo 'Base branch: development' '' trunk
+	m checkout -q trunk
+	m branch old
+	m rm -q AGENTS.md
+	save remove
+	m push -q origin old trunk
+	r bash "$wp/resolve-base.sh"
+	t "an old branch cannot restore a dropped base" line "trunk default settings"
+	m push -q origin --delete old
+	for i in 1 2 3 4 5; do
+		m checkout -qb "topic-$i" trunk
+		echo "See Base branch for topic $i" >"$s/m/AGENTS.md"
+		save topic
+	done
+	m push -q origin 'refs/heads/topic-*:refs/heads/topic-*'
+	m checkout -q trunk
+	: >"$FX/reads"
+	r bash "$wp/resolve-base.sh"
+	t "prose does not trigger per-branch reads" eval 'line "trunk default settings" && [ "$(wc -l <"$FX/reads")" -le 1 ]'
 }
 invalid_name_on_trunk() {
 	repo 'Base branch: bad..ref' '' trunk main
@@ -685,7 +744,7 @@ one_place() {
 
 cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
-	unconfirmed_and_no_settings_on_trunk unconfirmed_integration invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
+	unconfirmed_and_no_settings_on_trunk unconfirmed_integration fetched_declarations branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
