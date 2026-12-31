@@ -77,6 +77,8 @@ fi
 if [[ -n ${HELPER-} ]]; then
 	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
 	case "$*" in
+	'pr create --base dev --head topic --title -Release notes --body-file body') echo created ;;
+	'api -X POST repos/{owner}/{repo}/pulls -f base=dev -f head=topic -f title=-Release notes -F body=@body -F draft=false') echo '{"html_url":"created"}' ;;
 	'pr view 21 '*) jq -n --arg base "$BASE" '{state:"OPEN",baseRefName:$base,isCrossRepository:false}' ;;
 	'api repos/{owner}/{repo}/pulls/21') jq -n --arg base "$BASE" '{state:"open",base:{ref:$base,repo:{id:1}},head:{repo:{id:1}}}' ;;
 	'pr merge 21 '* | 'api -X PUT repos/{owner}/{repo}/pulls/21/merge '*) touch "$HOME/merged"; echo '{"merged":true}' ;;
@@ -163,6 +165,16 @@ expect 1 bash "$wp/sandbox-guard.sh" -- touch "$tmp/ran"
 APP_DATA="$tmp/data dir" expect 1 bash "$wp/sandbox-guard.sh" -- touch "$tmp/ran"
 [[ ! -e $tmp/ran ]]
 echo 'ok: shared entries ignore surrounding spaces and tabs and keep internal spaces'
+
+for dir in "$tmp/.config/maestro" "$tmp/.config"; do
+	chmod 000 "$dir"
+	rc=0
+	bash "$wp/sandbox-guard.sh" -- touch "$tmp/ran" >"$tmp/out" 2>"$tmp/err" || rc=$?
+	chmod 700 "$dir"
+	[[ $rc == 1 && ! -e $tmp/ran ]]
+	grep -qx 'sandbox: refused' "$tmp/err"
+done
+echo 'ok: inaccessible production list directories stop commands'
 
 rm -f "$tmp/called"
 ev=.git/maestro/evidence/pr-21
@@ -297,6 +309,11 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		done
 		expect 10 bash "$wp/pr.sh" --repo team/other merge 21
 		[[ ! -e $tmp/called ]]
+		expect 0 bash "$wp/pr.sh" create --base dev --head topic --title '-Release notes' --body-file body
+		grep -qx created "$tmp/out"
+		rm "$tmp/called"
+		expect 10 bash "$wp/pr.sh" create --title '-Release notes' -R team/other
+		[[ ! -e $tmp/called ]]
 		BASE=stable expect 1 bash "$wp/pr.sh" merge 21 --merge --match-head-commit "$stable"
 		grep -q 'targeting dev' "$tmp/err"
 		expect 8 bash "$wp/pr.sh" merge "https://$FORGE/team/origin/pull/21" --merge --match-head-commit "$stable"
@@ -305,6 +322,9 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		[[ ! -e $tmp/merged && ! -e $tmp/wrong ]]
 		rm "$tmp/called"
 	done
+	git clone -q --bare "$tmp/source" "$tmp/outside.git"
+	git clone -q "$tmp/outside.git" "$tmp/first"
+	git -C "$tmp/first" remote rename origin first
 	git -C ../source checkout -q dev
 	printf 'Settings format: 2\nMerged by: qa\n' >"../source/$conf"
 	git -C ../source commit -qam allow
@@ -313,7 +333,15 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		MAESTRO_GH_MODE=$mode expect 0 bash "$wp/pr.sh" merge "https://$FORGE/team/origin/pull/21" --merge --match-head-commit "$stable"
 		[[ -e $tmp/merged && ! -e $tmp/wrong ]]
 		rm "$tmp/merged"
+		MAESTRO_GH_MODE=$mode expect 0 bash -c '
+			cd "$1/first" && source "$2" && cd "$1/work" || exit 1
+			maestro_pr merge 21 --merge --match-head-commit "$3" || exit
+			[[ -z ${GH_REPO+x} ]]
+		' _ "$tmp" "$wp/pr.sh" "$stable"
+		[[ -e $tmp/merged && ! -e $tmp/wrong ]]
+		rm "$tmp/merged"
 	done
+	echo 'ok: sourced PR commands follow the current worktree and keep -R titles intact'
 )
 echo 'ok: GraphQL and REST reject overrides, foreign PRs, wrong bases and outside merges and allow QA merges'
 git remote remove origin

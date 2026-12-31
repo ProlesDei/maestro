@@ -110,8 +110,15 @@ if [ ${#vars[@]} -gt 0 ] && [ ${#prod[@]} = 0 ]; then
 fi
 
 machine_entries() {
-	local file=${XDG_CONFIG_HOME:-${HOME-}/.config}/maestro/production-data entry
-	[[ -e $file || -L $file ]] || return 0
+	local file=${XDG_CONFIG_HOME:-${HOME-}/.config}/maestro/production-data entry dir
+	if [[ ! -e $file && ! -L $file ]]; then
+		dir=${file%/*}
+		while [[ ! -e $dir && ! -L $dir && $dir != / && $dir != . ]]; do
+			dir=$(dirname -- "$dir") || { say refused; exit 1; }
+		done
+		[[ -d $dir && -x $dir ]] || { say refused; exit 1; }
+		return 0
+	fi
 	[[ -f $file ]] && {
 		while IFS= read -r entry || [[ -n $entry ]]; do
 			entry=${entry%$'\r'}
