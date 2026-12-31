@@ -151,11 +151,34 @@ if [[ -n $dry ]]; then
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
 release_url=$(post_release_url "$trusted")
-out=$(maestro_pr "${cmd[@]}" 2>&1) || true
+rest_branch=''
+merge_at_base() {
+	local expected=$1 target fields=$fields
+	if [[ ${maestro_gh_mode:?} == rest ]]; then
+		fields+=,headRefName
+	fi
+	view=$(maestro_pr view "$pr" --json "$fields") || die 6 "not merged: gh couldn't read PR $pr"
+	target=$(jq -er .baseRefName <<<"$view") || die 6 "not merged: couldn't read PR $pr's base"
+	[[ $target == "$expected" ]] || die 1 "action=stop: PR $pr: base $target isn't $expected"
+	jq -e --arg head "$head" '.state == "OPEN" and .isCrossRepository == false and .headRefOid == $head' <<<"$view" >/dev/null ||
+		die 1 "action=stop: PR $pr changed before merge"
+	if [[ $maestro_gh_mode == rest ]]; then
+		rest_branch=$(jq -er 'select(.headRefName != .baseRefName) | .headRefName | split("/") | map(@uri) | join("/")' <<<"$view") ||
+			die 1 "action=stop: invalid head branch for PR $pr"
+		cmd=(merge "$pr" --merge --match-head-commit "$head")
+	fi
+	out=$(maestro_pr "${cmd[@]}" 2>&1) || rest_branch=''
+}
+merge_at_base "$main"
 out=${out//$'\n'/ }
 view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
 [[ $(jq -r .state <<<"$view") == MERGED ]] || die 5 "not merged: ${out:-gh said nothing}"
+[[ $(jq -r .baseRefName <<<"$view") == "$main" ]] || die 1 "action=stop: PR $pr merged outside $main"
 merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"
+if [[ -n $rest_branch ]] && ref=$(gh api "${maestro_repo:?}/git/ref/heads/$rest_branch" 2>/dev/null) &&
+	[[ $(jq -r .object.sha <<<"$ref") == "$head" ]]; then
+	gh api -X DELETE "$maestro_repo/git/refs/heads/$rest_branch" >/dev/null 2>&1 || true
+fi
 echo "$merge"
 post_release_report "$release_url"

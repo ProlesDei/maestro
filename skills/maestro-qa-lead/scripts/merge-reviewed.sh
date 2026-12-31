@@ -36,14 +36,19 @@ check_pr() {
 	[[ -z $why ]] || die 1 "$why${2-}"
 }
 fields=headRefOid,baseRefName,isCrossRepository,state,mergeCommit,autoMergeRequest
-view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "not merged: gh couldn't read PR $pr"
-check_pr OPEN
-remote=$(git ls-remote origin "refs/heads/$base" 2>/dev/null) || die 6 "not merged: git ls-remote origin failed"
+check_open_pr() {
+	view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "not merged: gh couldn't read PR $pr"
+	check_pr OPEN
+}
+check_open_pr
+principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
+source "$principles/resolve-base.sh"
+remote=$(git ls-remote "${base_remote:?}" "refs/heads/$base" 2>/dev/null) || die 6 "not merged: git ls-remote $base_remote failed"
 remote=${remote%%$'\t'*}
 if [[ $remote != "$tested_base" ]]; then
 	[[ -n $remote ]] || die 3 "base $base moved since QA pass: gone"
 	gd() { git -c diff.relative=false -c diff.external= diff --no-ext-diff --no-renames --name-only "$@" 2>/dev/null; }
-	git fetch -q origin "$remote" 2>/dev/null && git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
+	git fetch -q "$base_remote" "$remote" 2>/dev/null && git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
 		ours=$(gd "$tested_base...$head") && theirs=$(gd "$tested_base" "$remote") ||
 		die 3 "base $base moved since QA pass: $remote, and git couldn't compare it"
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
@@ -52,14 +57,18 @@ fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
 check_merge_policy --commit "$remote"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
-principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 release_url=
 if trusted=$(bash "$principles/resolve-base.sh" "$base"); then
 	release_url=$(post_release_url "$trusted")
 else
 	echo 'merge-reviewed: no Post-release check: no trusted base branch to read it from' >&2
 fi
-out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
+merge_at_base() {
+	local base=$1
+	check_open_pr
+	out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
+}
+merge_at_base "$base"
 view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
 if [[ $(jq -r .state <<<"$view") != MERGED ]]; then
 	check_pr OPEN ": $out"
@@ -80,6 +89,6 @@ merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"
 echo "$merge"
 post_release_report "$release_url"
-parent=$(git fetch -q origin "$merge" 2>/dev/null && git rev-parse --verify "$merge^1" 2>/dev/null) || parent=unknown
+parent=$(git fetch -q "$base_remote" "$merge" 2>/dev/null && git rev-parse --verify "$merge^1" 2>/dev/null) || parent=unknown
 [[ $parent != unknown ]] || die 6 "merged $merge; couldn't read its parent"
 [[ $parent == "$tested_base" ]] || die 4 "merged $merge onto an untested base $parent"
