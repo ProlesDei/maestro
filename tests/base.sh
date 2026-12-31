@@ -233,6 +233,11 @@ unconfirmed_base() {
 }
 unconfirmed_integration() {
 	local file
+	repo '' ''
+	m checkout -q trunk
+	echo 'Base branch: development' >"$s/m/AGENTS.md"
+	r bash -c 'source "$1" && check_base_confirmation' _ "$wp/resolve-base.sh"
+	t "the shared check refuses checkout-only notes" unconfirmed_base
 	for file in .maestro/project.conf AGENTS.md CLAUDE.md; do
 		repo '' ''
 		m checkout -q development

@@ -219,6 +219,46 @@ emit_base() {
 	fi
 }
 
+declaration_tips() (
+	set -o pipefail
+	local files found
+	files=$(
+		git for-each-ref --format='%(objectname) %(refname:strip=2) %(symref)' "refs/remotes/$base_remote" |
+			awk -v conf="$conf" -v skip="$default_oid" 'NF == 2 && $1 != skip && !seen[$1]++ {
+				print $1 ":" conf, $1, $2, 1
+				print $1 ":AGENTS.md", $1, $2, 2
+				print $1 ":CLAUDE.md", $1, $2, 3
+			}' |
+			git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype) %(rest)' |
+			awk '$2 == "blob" && $3 ~ /^[0-9a-f]+$/ {print $1, $3, $4, $5}'
+	) || return 1
+	[ -n "$files" ] || return 0
+	found=$(awk '!seen[$1]++ {print $1}' <<<"$files" | git cat-file --batch |
+		LC_ALL=C awk '{gsub(/\r/, ""); if (index($0, "Base branch")) found=1} END {print found}') || return 1
+	[ -n "$found" ] || return 0
+	awk '{ files[$2] = files[$2] $4 $1; ref[$2] = $3 }
+		END { for (tip in files) if (!seen[files[tip]]++) print tip, ref[tip] }' <<<"$files"
+)
+
+unconfirmed() {
+	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
+}
+
+check_fetched_bases() {
+	local oid ref base by broken text tips
+	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; fetch $base_remote and retry"
+	while read -r oid ref; do
+		[ -n "$oid" ] || continue
+		declared "$oid:"
+		[ -n "$base" ] && [ "$base" != "$default" ] || continue
+		if has "$default_oid"; then
+			[ -z "$broken" ] || continue
+			[ "$ref" != "$base_remote/$base" ] || ! on_base "$base" || continue
+		fi
+		unconfirmed "$ref"
+	done <<<"$tips"
+}
+
 # With a settings file in use, prints the base and returns 0; else returns 1.
 settings_base() {
 	local tip=$default_oid trusted trusted_by hidden why
@@ -242,14 +282,20 @@ settings_base() {
 		trusted=$default trusted_by=default
 	else
 		trusted=$default trusted_by=default
+		check_fetched_bases
 		declared "$mainwt/"
-		why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
-		if [ -z "$base" ] && [ "$broken" = "$conf" ] && { ! on_base "$default" || ! has "$tip"; }; then
-			base='?'
-			has "$tip" || why="the main checkout's $conf may hide its base branch"
-		fi
+		why=''
 		if [ -n "$base" ] && [ "$base" != "$default" ]; then
-			has "$tip" || base_fail "$why"
+			has "$tip" || unconfirmed "the main checkout"
+			if ! on_base "$base" && { [ "$by" = "$conf" ] || git -C "$mainwt" ls-files --error-unmatch -- "$by" >/dev/null 2>&1; }; then
+				unconfirmed "the main checkout"
+			fi
+			why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
+		elif [ -z "$base" ] && [ "$broken" = "$conf" ]; then
+			has "$tip" || base_fail "the main checkout's $conf may hide its base branch"
+			on_base "$default" || why="$base_remote/$default doesn't confirm the main checkout's broken $conf"
+		fi
+		if [ -n "$why" ]; then
 			echo "base-branch: using $base_remote/$default's $conf: $why" >&2
 			trusted_by=unconfirmed
 		fi
@@ -271,15 +317,23 @@ resolve_base() {
 	fi
 	see_default
 	! settings_base || return 0
-	[ -z "$only" ] || return 0
 	if notes_base "$default_oid:"; then
+		[ -z "$only" ] || return 0
 		by=$mainwt/${by##*:}
 		valid_notes
 	else
+		check_fetched_bases
+		if notes_base "$mainwt/" && valid_branch "$base" && [ "$base" != "$default" ] && ! on_base "$base"; then
+			by=${by##*/}
+			unconfirmed "the main checkout"
+		fi
+		[ -z "$only" ] || return 0
 		base=$default by=default
 	fi
 	emit_base "$base" "${by##*/}"
 }
+
+check_base_confirmation() ( resolve_base >/dev/null )
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
