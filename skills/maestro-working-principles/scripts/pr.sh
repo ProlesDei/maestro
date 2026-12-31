@@ -127,7 +127,7 @@ maestro_pr() (
 	set -o pipefail
 	maestro_pin_github pr || return
 	[[ $# -gt 0 ]] || { echo 'usage: pr.sh view|list|create|edit|diff|checks|merge ...' >&2; return 2; }
-	local arg url number repo value=
+	local arg url number repo value='' ambiguous=''
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
 	for arg in "$@"; do
 		if [[ $arg == --repo || $arg == --repo=* || $arg =~ ^-[a-zA-Z]*R ]]; then
@@ -142,9 +142,9 @@ maestro_pr() (
 			echo 'pr.sh: repository overrides are not allowed' >&2
 			return 10
 		fi
+		if [[ -n $value ]]; then value=; continue; fi
 		if [[ $1 != create && $arg =~ ^[[:alpha:]]+:// ]]; then
 			url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
-			if [[ -n $value && ! $url =~ /pull/[0-9]+ ]]; then value=; continue; fi
 			repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
 			number=${url##*/}
 			if [[ -z ${GH_REPO-} || $arg != "${2-}" || ! $number =~ ^[0-9]+$ || $url != "https://$repo/pull/$number" ]]; then
@@ -153,10 +153,16 @@ maestro_pr() (
 			fi
 			set -- "$1" "$number" "${@:3}"
 		fi
-		if [[ -n $value ]]; then value=; continue; fi
 		case $arg in
-		--title | -t | --body | -b | --body-file | -F | --base | -B | --head | --state | --limit | --json | --jq | -q | --add-label | --remove-label | --match-head-commit)
-			value=1 ;;
+		--title | -t | --body | -b | --body-file | -F | --base | -B | --head | --state | --limit | --json | --jq | -q | \
+		--add-label | --remove-label | --add-assignee | --remove-assignee | --add-project | --remove-project | \
+		--add-reviewer | --remove-reviewer | --attach | --milestone | --match-head-commit | --author-email | -A | --subject)
+			[[ -n $ambiguous ]] || value=1 ;;
+		--*=* | -[bBtF]?* | --remove-milestone | --draft | --merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
+			ambiguous= ;;
+		-m) if [[ $1 == merge ]]; then ambiguous=; elif [[ -z $ambiguous ]]; then value=1; fi ;;
+		-*) ambiguous=1 ;;
+		*) ambiguous= ;;
 		esac
 	done
 	if [[ $1 == merge ]]; then
