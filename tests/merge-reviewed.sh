@@ -338,3 +338,87 @@ check 4 "$moved_merge" "onto an untested base $disjoint"
 policy 'base notes alone stop QA before any merge call' '' '- Merged by: outside'
 printf 'Merged by: qa\n' >AGENTS.md
 check 8 '' 'Merged by: outside'
+
+# conflict <name> <default settings> <default AGENTS.md> <default CLAUDE.md> [<dev settings>]
+# The PR targets dev when dev settings are given, else the default branch.
+conflict() {
+    local tip
+    git checkout -qf --detach "$G"
+    write_rules "$2" "$3" "$4"
+    default_tip=$(git rev-parse HEAD) target=base
+    tip=$default_tip
+    if [[ $# -gt 4 ]]; then
+        target=dev
+        git checkout -qf --detach "$G"
+        write_rules "$5" '' ''
+        tip=$(git rev-parse HEAD)
+    fi
+    tested=$tip
+    git merge -q --no-ff "$H" -m merged
+    result=$(git rev-parse HEAD)
+    git checkout -qf --detach "$G"
+    git push -qf origin "$default_tip:refs/heads/rules" "$tip:refs/heads/dev" "$result:refs/heads/result"
+    start "$1" "$default_tip"
+    open "$H" OPEN "$target"
+}
+write_rules() {
+    mkdir -p .maestro
+    printf 'Settings format: 2\n%s\n' "$1" >.maestro/project.conf
+    printf '%s\n' "$2" >AGENTS.md
+    printf '%s\n' "$3" >CLAUDE.md
+    git add .maestro/project.conf AGENTS.md CLAUDE.md
+    git commit -qm rules
+}
+refused() { verify "$1" '' "$2" "$scripts/merge-reviewed.sh" 1 "$H" "$target" "$tested"; }
+allowed() {
+    open "$H" OPEN "$target"
+    reply "pr merge 1 --merge --match-head-commit $H"
+    reply "$view" "{\"headRefOid\":\"$H\",\"state\":\"MERGED\",\"baseRefName\":\"$target\",\"isCrossRepository\":false,\"mergeCommit\":{\"oid\":\"$result\"}}"
+    verify 0 "$result" '' "$scripts/merge-reviewed.sh" 1 "$H" "$target" "$tested"
+}
+gate() {
+    local expected=$1 stdout=$2 reason=$3 view='pr view 1 --json state,headRefOid,baseRefName,isCrossRepository,mergeCommit'
+    start "merge-gate: $name"
+    open "$H" OPEN "$target"
+    if [[ $expected != 6 ]]; then
+        reply 'api user --jq .login' reviewer
+        reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
+    fi
+    git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
+    verify "$expected" "$stdout" "$reason" "$scripts/merge-gate.sh" --dry-run 1
+}
+would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
+dev=$'Base branch: dev\nProject: one'
+
+conflict 'different project ids on the default and base branches' "$dev" '' '' 'Project: two'
+refused 9 'different Project'
+gate 6 '' 'different Project'
+conflict 'the same project id on both branches' "$dev" '' '' 'Project: one'
+allowed
+gate 0 "$would_merge" ''
+conflict 'a project id on the default branch only' "$dev" '' '' 'Merged by: qa'
+allowed
+
+conflict 'outside in CLAUDE.md beats qa in AGENTS.md' '' 'Merged by: qa' 'Merged by: outside'
+refused 8 'Merged by: outside'
+gate 8 '' 'Merged by: outside'
+conflict 'outside in AGENTS.md beats qa in CLAUDE.md' '' 'Merged by: outside' 'Merged by: qa'
+refused 8 'Merged by: outside'
+conflict 'qa in both notes files' '' 'Merged by: qa' 'Merged by: qa'
+allowed
+gate 0 "$would_merge" ''
+
+two=$'Base branch: base\nBase branch: dev (owner only)'
+conflict 'two base branches in AGENTS.md' '' "$two" ''
+refused 9 'more than one base branch'
+gate 6 '' 'more than one base branch'
+conflict 'two base branches in CLAUDE.md' '' '' "$two"
+refused 9 'more than one base branch'
+conflict 'base branches split across the notes files' '' 'Base branch: base' 'Base branch: dev (owner only)'
+refused 9 'more than one base branch'
+gate 6 '' 'more than one base branch'
+conflict 'the same base branch in both notes files' '' 'Base branch: base' '- Base branch: `base`'
+allowed
+gate 0 "$would_merge" ''
+conflict 'settings name the base over the notes' 'Base branch: base' "$two" ''
+allowed

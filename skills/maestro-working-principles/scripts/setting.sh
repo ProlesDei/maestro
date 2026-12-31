@@ -264,7 +264,9 @@ while [ -n "$keys" ]; do
 				text=$(<"$mainwt/$f") || fail "can't read the main checkout's $f"
 			fi
 			found=$(noted "$k")
-			[ -z "$found" ] || { printf '%s\n' "$found"; break; }
+			[ -n "$found" ] || continue
+			printf '%s\n' "$found"
+			[ "$k" = 'Merged by' ] || break
 		done
 	done
 done
