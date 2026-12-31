@@ -293,6 +293,7 @@ overlaps() { # one path equals the other or sits inside it
 		for b in "${paths[@]}"; do
 			case $a in "$b"*) return 0 ;; esac
 			case $b in "$a"*) return 0 ;; esac
+			[[ ${a%/} -ef ${b%/} ]] && return 0
 		done
 	done
 	return 1

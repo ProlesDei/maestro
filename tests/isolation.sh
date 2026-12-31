@@ -77,6 +77,8 @@ fi
 if [[ -n ${HELPER-} ]]; then
 	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
 	case "$*" in
+	'pr create --base main --head topic --title -Release 2/3 --body-file body') [[ $8 == '-Release 2/3' ]] || exit 1; echo created ;;
+	'api -X POST repos/{owner}/{repo}/pulls -f base=main -f head=topic -f title=-Release 2/3 -F body=@body -F draft=false') [[ ${10} == 'title=-Release 2/3' ]] || exit 1; echo '{"html_url":"created"}' ;;
 	'pr create --base dev --head topic --title -Release notes --body-file body') echo created ;;
 	'api -X POST repos/{owner}/{repo}/pulls -f base=dev -f head=topic -f title=-Release notes -F body=@body -F draft=false') echo '{"html_url":"created"}' ;;
 	'pr edit 21 -m'*)
@@ -212,6 +214,16 @@ for dir in "$tmp/.config/maestro" "$tmp/.config"; do
 	grep -qx 'sandbox: refused' "$tmp/err"
 done
 echo 'ok: inaccessible production list directories stop commands'
+
+printf 'original\n' >live.db
+ln live.db test.db
+printf '%s\n' "$PWD/live.db" >"$tmp/.config/maestro/production-data"
+APP_DATA="$PWD/test.db" expect 1 bash "$wp/sandbox-guard.sh" -- bash -c 'echo changed >"$APP_DATA"'
+grep -qx 'sandbox: refused' "$tmp/err"
+grep -qx original live.db
+cp live.db separate.db
+APP_DATA="$PWD/separate.db" expect 0 bash "$wp/sandbox-guard.sh"
+echo 'ok: a hard link to a listed production file is refused and a separate copy is allowed'
 
 rm -f "$tmp/called"
 ev=.git/maestro/evidence/pr-21
@@ -356,6 +368,8 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		expect 10 bash "$wp/pr.sh" edit -B -B -b -b "https://$FORGE/team/other/pull/21"
 		expect 10 bash "$wp/pr.sh" edit --add-assignee -b "https://$FORGE/team/other/pull/21" -B main
 		[[ ! -e $tmp/called ]]
+		expect 0 bash "$wp/pr.sh" create --base main --head topic --title '-Release 2/3' --body-file body
+		grep -qx created "$tmp/out"
 		expect 0 bash "$wp/pr.sh" create --base dev --head topic --title '-Release notes' --body-file body
 		grep -qx created "$tmp/out"
 		rm "$tmp/called"
@@ -369,6 +383,7 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		[[ ! -e $tmp/merged && ! -e $tmp/wrong ]]
 		rm "$tmp/called"
 	done
+	echo 'ok: GraphQL and REST pass through a title starting with -R and containing a slash'
 	export MAESTRO_GH_MODE=graphql LINK="https://$FORGE/team/other/pull/21"
 	expect 0 bash "$wp/pr.sh" edit 21 --body "$LINK" --title "$LINK"
 	grep -qx edited "$tmp/out"
@@ -427,6 +442,42 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	expect 10 bash "$wp/pr.sh" merge 21 -mRteam/other
 	[[ ! -e $tmp/called ]]
 	echo 'ok: attached milestones preserve title and body links and cannot hide a foreign target'
+	git -C "$tmp/source" checkout -qb main dev
+	mkdir -p "$tmp/source/.maestro"
+	printf 'Settings format: 2\nBase branch: main\nMerged by: outside\n' >"$tmp/source/$conf"
+	git -C "$tmp/source" add "$conf"
+	git -C "$tmp/source" commit -qm outside
+	git clone -q "$tmp/source" "$tmp/policy"
+	cd "$tmp/policy"
+	export BASE=main
+	for mode in graphql rest; do
+		MAESTRO_GH_MODE=$mode expect 8 bash -c '
+			source "$1" && source "$2" || exit 1
+			die() { echo "$2" >&2; exit "$1"; }
+			pr=21
+			check_merge_policy --base dev
+			touch "$HOME/checked"
+			maestro_pr merge 21 --merge --match-head-commit "$3"
+		' _ "$wp/pr.sh" "$qa/merge-policy.sh" "$stable"
+		rm "$tmp/checked"
+		grep -q 'Merged by: outside' "$tmp/err"
+		[[ ! -e $tmp/merged ]]
+	done
+	echo 'ok: a dev policy check cannot approve a main merge in the same repository'
+	printf 'Settings format: 2\nBase branch: main\nMerged by: outside if ~/owner/marker\n' >"$tmp/source/$conf"
+	git -C "$tmp/source" commit -qam conditional
+	git fetch -q origin
+	expect 0 bash "$wp/pr.sh" merge 21 --merge
+	rm "$tmp/merged"
+	mkdir "$tmp/owner"
+	touch "$tmp/owner/marker"
+	chmod 000 "$tmp/owner"
+	rc=0
+	bash "$wp/pr.sh" merge 21 --merge >"$tmp/out" 2>"$tmp/err" || rc=$?
+	chmod 700 "$tmp/owner"
+	[[ $rc == 8 && ! -e $tmp/merged ]]
+	grep -q 'Merged by: outside' "$tmp/err"
+	echo 'ok: an inaccessible owner marker refuses the merge and a missing marker permits it'
 )
 echo 'ok: GraphQL and REST reject overrides, foreign PRs, wrong bases and outside merges and allow QA merges'
 git remote remove origin
