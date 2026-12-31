@@ -6,6 +6,8 @@ argument-hint: "<the prompt, or a path to it>"
 
 # Sharpen a prompt
 
+Apply [project settings](../maestro-working-principles/SKILL.md#project-settings) to project work.
+
 You hand back a sharper prompt: it says what a top expert would want done and why, and leaves the how to the agent that runs it. You never do the task, start the work it describes, or answer it. [references/example.md](references/example.md) shows one rewrite; read it before you write yours.
 
 1. **Read for intent.** If you got a path, read the file and leave it unchanged. Name the job and the best person alive at it: "a staff SRE writing a postmortem", "a securities lawyer reading a term sheet". Keep that person in your head; the prompt gets their standards, not a "You are" line.

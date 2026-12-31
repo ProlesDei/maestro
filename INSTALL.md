@@ -81,8 +81,8 @@ If it fails or you stop it (Ctrl-C) partway, it puts every file back as it was.
 
 In every repo where the owner merges, set `Merged by: outside` in `.maestro/project.conf`. Sessions must open PRs for the owner to merge instead of committing directly to the owner's branches. This includes both setup steps below.
 
-1. Add your [agent notes](#tell-the-agents-about-your-project), the staged files and any `.maestro/project.conf` to the base branch. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
-2. If the base differs from the default branch, also add the `Base branch:` line to the default branch's agent notes or `.maestro/project.conf`. Maestro reads that line there to find the base.
+1. Create the base branch first if it does not exist, and publish it to `origin`. Add your [agent notes](#tell-the-agents-about-your-project), the staged files and any `.maestro/project.conf` to it. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
+2. If the base differs from the default branch, publish identical agent notes and `.maestro/project.conf` on the default branch, with the `Base branch:` line in them. Maestro reads that line there to find the base, and identical files keep the first promotion free of conflicts in them.
 
 First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
 

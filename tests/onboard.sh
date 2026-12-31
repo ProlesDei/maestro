@@ -480,3 +480,19 @@ lacks 'Unit tests:'
 run 1
 has 'missing: tests'
 echo 'ok: the npm placeholder does not count as a test command'
+
+root=$wp/../..
+says() { grep -qF -- "$2" "$root/$1" || { echo "FAIL $1: missing $2"; exit 1; }; }
+recall=skills/maestro-recall/SKILL.md
+says $recall 'Check the repository before you read any exchange or ticket body.'
+says $recall '`Project` id from [project settings](../maestro-working-principles/SKILL.md#project-settings)'
+says $recall 'Skip a hit that names another repo or project, or that you can'"'"'t tie to this one.'
+echo 'ok: recall checks the repository before it reads history'
+for name in create-edit-skill sharpen technical-writing; do
+	says "skills/maestro-$name/SKILL.md" 'Apply [project settings](../maestro-working-principles/SKILL.md#project-settings) to project work.'
+done
+echo 'ok: every writing skill loads project settings'
+says INSTALL.md 'Create the base branch first if it does not exist, and publish it to `origin`.'
+echo 'ok: setup publishes the work branch'
+says INSTALL.md 'publish identical agent notes and `.maestro/project.conf` on the default branch'
+echo 'ok: setup publishes identical settings for the first promotion'
