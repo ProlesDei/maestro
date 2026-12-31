@@ -113,6 +113,7 @@ maestro_rest_merge() {
 		branch=$(gh api "$maestro_repo/pulls/$n" | jq -er '
 			select(.head.repo.id != null and .head.repo.id == .base.repo.id and .head.ref != .base.ref)
 			| .head.ref | split("/") | map(@uri) | join("/")') || return
+		enforce_merge_rules
 	fi
 	result=$(gh api -X PUT "$maestro_repo/pulls/$n/merge" -f "sha=$sha" -f merge_method=merge) || return
 	jq -e '.merged == true' <<<"$result" >/dev/null || { echo "$result" >&2; return 1; }
@@ -167,7 +168,8 @@ maestro_pr() (
 		--add-label | --remove-label | --add-assignee | --remove-assignee | --add-project | --remove-project | \
 		--add-reviewer | --remove-reviewer | --attach | --milestone | --match-head-commit | --author-email | -A | --subject)
 			[[ -n $ambiguous ]] || value=$arg ;;
-		--*=* | -[bBtF]?* | --remove-milestone | --draft | --fill | --merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
+		--*=* | -[bBtF]?* | --remove-milestone | --draft | --fill | -f | --fill-first | --fill-verbose | \
+		--merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
 			ambiguous= ;;
 		-m) if [[ $1 == merge ]]; then ambiguous=; elif [[ -z $ambiguous ]]; then value=1; fi ;;
 		-*) ambiguous=1 ;;

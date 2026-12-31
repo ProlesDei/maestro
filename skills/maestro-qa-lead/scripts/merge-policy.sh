@@ -98,7 +98,8 @@ check_pr_merge() {
 	local trusted branch oid pr_view key
 	if [[ -n ${maestro_checked_pr-} ]] && branch=$(jq -er '.baseRefName' <<<"${view-}") &&
 		key=$(merge_policy_key "$1" "$branch") && [[ $key == "$maestro_checked_pr" ]]; then
-		return 0
+		enforce_merge_rules
+		return
 	fi
 	trusted=$(bash "$2/resolve-base.sh" --merge) || return 9
 	read -r branch oid _ <<<"$trusted"
