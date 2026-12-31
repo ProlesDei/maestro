@@ -84,6 +84,7 @@ git clone -q . "$tmp/other"
 	cd "$tmp/other"
 	git remote set-url origin "$tmp/gitlab/group/project.git"
 	refuse "$scripts/preflight.sh"
+	refuse "$skills/maestro-prune/scripts/prune-safe.sh" --dry-run
 	refuse "$scripts/gate.sh" -- true
 	refuse "$server" list
 	refuse "$workflow" start APP-42 <<<brief
