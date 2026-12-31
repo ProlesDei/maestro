@@ -16,6 +16,9 @@ expect() {
 	"$@" >"$tmp/out" 2>"$tmp/err" || rc=$?
 	[[ $rc == "$want" ]] || { echo "FAIL: expected exit $want, got $rc"; cat "$tmp/err"; exit 1; }
 }
+expect 9 bash "$wp/setting.sh" check
+[[ ! -s $tmp/out ]]
+expect 9 bash "$wp/setting.sh" lines 'Merged by'
 expect 9 bash "$wp/setting.sh" rules
 expect 9 bash "$wp/setting.sh" get 'Merged by'
 echo 'ok: settings refuse reads outside Git'
@@ -61,6 +64,26 @@ GIT
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 touch "$HOME/called"
+if [[ -n ${REPORT-} ]]; then
+	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
+	case "$*" in
+	'api user --jq .login') echo reviewer ;;
+	'api --method GET --paginate repos/{owner}/{repo}/issues/comments '*) echo '[]' ;;
+	'api --method GET repos/{owner}/{repo}/branches/'*) echo '{"protected":true}' ;;
+	*) exit 1 ;;
+	esac
+	exit 0
+fi
+if [[ -n ${HELPER-} ]]; then
+	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
+	case "$*" in
+	'pr view 21 '*) jq -n --arg base "$BASE" '{state:"OPEN",baseRefName:$base,isCrossRepository:false}' ;;
+	'api repos/{owner}/{repo}/pulls/21') jq -n --arg base "$BASE" '{state:"open",base:{ref:$base,repo:{id:1}},head:{repo:{id:1}}}' ;;
+	'pr merge 21 '* | 'api -X PUT repos/{owner}/{repo}/pulls/21/merge '*) touch "$HOME/merged"; echo '{"merged":true}' ;;
+	*) exit 1 ;;
+	esac
+	exit 0
+fi
 case "$1 $2" in
 'pr merge') touch "$HOME/merged" ;;
 'pr view')
@@ -76,6 +99,18 @@ esac
 GH
 chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" HEAD_SHA=$stable
+(
+	cd "$tmp"
+	expect 10 bash "$wp/pr.sh" view "https://${tmp##*/}/team/other/pull/21"
+	expect 10 bash -c 'source "$1"; maestro_pr merge 21 --merge' _ "$wp/pr.sh"
+	git init -q --bare bare
+	cd bare
+	expect 9 bash "$wp/setting.sh" check
+	expect 9 bash "$wp/setting.sh" lines 'Merged by'
+	expect 10 bash "$wp/pr.sh" view 21
+	[[ ! -e $tmp/called ]]
+)
+echo 'ok: settings and PR commands require a worktree'
 BASE=stable expect 1 bash "$qa/merge-reviewed.sh" 21 "$stable" stable "$stable"
 grep -q "isn't the project's base branch" "$tmp/err"
 BASE=dev expect 8 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
@@ -197,6 +232,19 @@ echo 'ok: local paths containing SSH syntax stop PR commands before gh and keep 
 
 git remote add upstream .
 git_only
+git remote rename origin central
+ambiguous() {
+	expect 10 bash "$@"
+	grep -q 'multiple remotes' "$tmp/err"
+	if grep -Eiq 'by hand|manual' "$tmp/err"; then exit 1; fi
+	[[ ! -e $tmp/called ]]
+}
+ambiguous "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+ambiguous "$qa/merge-gate.sh" 21
+ambiguous "$qa/qa-gate.sh" 21 "$stable" no
+ambiguous "$wp/pr.sh" merge 21 --merge
+git remote rename central origin
+echo 'ok: ambiguous remotes stop both merge scripts, QA and the PR helper without a manual fallback'
 FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
 export FORGE GH_HOST="$FORGE" EXPECTED=origin
 (
@@ -223,6 +271,51 @@ expect 0 bash "$prune"
 [[ -e $tmp/called && -d $ev ]]
 grep -Fxq "removed=branch maestro/T-1 $dev" "$tmp/out"
 grep -q 'pr-OPEN' "$tmp/out"
+rm -f "$tmp/called"
+report=$skills/maestro-code-review/scripts/repeat-findings.sh
+for script in "$report" "$wp/onboard-check.sh"; do
+	GH_REPO=team/upstream repo_conflict "$script"
+done
+REPORT=1 expect 0 bash "$report"
+grep -qx 'No recurring blocker findings.' "$tmp/out"
+[[ -e $tmp/called && ! -e $tmp/wrong ]]
+rm "$tmp/called"
+REPORT=1 expect 1 bash "$wp/onboard-check.sh"
+grep -q 'ok.*protected dev' "$tmp/out"
+[[ -e $tmp/called && ! -e $tmp/wrong ]]
+rm "$tmp/called"
+echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO before gh'
+(
+	export HELPER=1 BASE=dev
+	for mode in graphql rest; do
+		export MAESTRO_GH_MODE=$mode
+		for op in view merge; do
+			expect 10 bash "$wp/pr.sh" "$op" "https://$FORGE/team/other/pull/21" --merge
+			expect 10 bash "$wp/pr.sh" "$op" 21 -R team/other
+			expect 10 bash "$wp/pr.sh" "$op" 21 --repo=team/other
+			expect 10 bash "$wp/pr.sh" "$op" 21 -Rteam/other
+		done
+		expect 10 bash "$wp/pr.sh" --repo team/other merge 21
+		[[ ! -e $tmp/called ]]
+		BASE=stable expect 1 bash "$wp/pr.sh" merge 21 --merge --match-head-commit "$stable"
+		grep -q 'targeting dev' "$tmp/err"
+		expect 8 bash "$wp/pr.sh" merge "https://$FORGE/team/origin/pull/21" --merge --match-head-commit "$stable"
+		grep -q 'Merged by: outside' "$tmp/err"
+		expect 8 bash -c 'source "$1"; maestro_pr merge 21 --merge' _ "$wp/pr.sh"
+		[[ ! -e $tmp/merged && ! -e $tmp/wrong ]]
+		rm "$tmp/called"
+	done
+	git -C ../source checkout -q dev
+	printf 'Settings format: 2\nMerged by: qa\n' >"../source/$conf"
+	git -C ../source commit -qam allow
+	git -C ../source checkout -q stable
+	for mode in graphql rest; do
+		MAESTRO_GH_MODE=$mode expect 0 bash "$wp/pr.sh" merge "https://$FORGE/team/origin/pull/21" --merge --match-head-commit "$stable"
+		[[ -e $tmp/merged && ! -e $tmp/wrong ]]
+		rm "$tmp/merged"
+	done
+)
+echo 'ok: GraphQL and REST reject overrides, foreign PRs, wrong bases and outside merges and allow QA merges'
 git remote remove origin
 EXPECTED=upstream GH_REPO=Team/Upstream expect 0 bash "$wp/pr.sh" view 21
 grep -qx OPEN "$tmp/out"

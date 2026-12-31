@@ -6,6 +6,8 @@ if [ "$#" -gt 1 ] || ! [[ $days =~ ^[1-9][0-9]{0,3}$ ]]; then
   echo "usage: repeat-findings.sh [days: 1-9999]" >&2
   exit 2
 fi
+source "$(dirname "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/on-github.sh"
+maestro_pin_github repeat-findings
 since=$(jq -nr --argjson days "$days" 'now - $days * 86400 | todateiso8601')
 me=$(gh api user --jq .login)
 filter=$(dirname "${BASH_SOURCE[0]}")/repeat-findings.jq

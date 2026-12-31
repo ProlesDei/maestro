@@ -96,7 +96,7 @@ elif [ -n "$file" ]; then
 	read_file "$file"
 else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	if [[ -z $mainwt && ( $cmd == rules || $cmd == get ) ]]; then fail 'run inside a git repository'; fi
+	[[ -n $mainwt && $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || fail 'run inside a git worktree'
 	tip=''
 	if [ -n "$commit" ]; then
 		git cat-file -e "$commit^{commit}" 2>/dev/null || fail "can't read base commit"
@@ -104,8 +104,6 @@ else
 	elif [ -z "$base" ]; then
 		if [ "$cmd" = lines ] && [[ $keys == *';Sandbox env;'* ]]; then
 			mode=--sandbox
-		else
-			[ -n "$mainwt" ] || none
 		fi
 		case $cmd$keys in
 		'rules;' | 'get;Screen proof;')
