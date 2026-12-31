@@ -196,6 +196,23 @@ echo 'ok: shared entries ignore surrounding spaces and tabs and keep internal sp
 )
 echo 'ok: sandbox validation preserves child variables and checks the original entry in any position'
 
+(
+	account=$tmp/account
+	mkdir -p "$account/.config/maestro" "$tmp/passwd" "$tmp/fresh"
+	printf '#!/bin/sh\necho "t:x:1:1::%s:/bin/sh"\n' "$account" >"$tmp/passwd/getent"
+	chmod +x "$tmp/passwd/getent"
+	printf '%s\n' "$tmp/listed" >"$account/.config/maestro/production-data"
+	printf 'Sandbox env: HOME APP_DATA\nProduction data: ~/live\n' >"$tmp/notes"
+	export PATH="$tmp/passwd:$PATH" HOME="$tmp/fresh"
+	for path in "$tmp/listed/db" "$account/live/db"; do
+		APP_DATA=$path expect 1 bash "$wp/sandbox-guard.sh" --notes "$tmp/notes" -- touch "$tmp/ran"
+		grep -q 'refused APP_DATA: matches Production data entry' "$tmp/err"
+		[[ ! -e $tmp/ran ]]
+	done
+	APP_DATA="$HOME/live" expect 0 bash "$wp/sandbox-guard.sh" --notes "$tmp/notes"
+)
+echo 'ok: a temp HOME hides neither the account list nor ~ production entries'
+
 for dir in "$tmp/.config/maestro" "$tmp/.config"; do
 	chmod 000 "$dir"
 	rc=0

@@ -624,6 +624,31 @@ for a in "file://$s/sg/sub//../chain" "file://$s/sg/sub//%2e%2e/chain" "file:cha
 		ok "sandbox-guard: refuses a path declared as ${a##*"$s"}"
 	else bad "sandbox-guard: refuses a path declared as ${a##*"$s"}"; fi
 done
+mongo=mongodb://h1.invalid,h2.invalid:27017/app
+for case in "a JDBC URL|db.invalid/app|jdbc:postgresql://db.invalid:5432/app|1" \
+	"a later host in a list|db.invalid/app|mongodb://u:p@h1.invalid:27017,db.invalid:27017/app|1" \
+	"a login before each host|db.invalid/app|jdbc:mysql://u:p@db.invalid:3306,u:p@h1.invalid:3306/app|1" \
+	"a reordered replica set|$mongo|mongodb://u:p@h2.invalid:27017,h1.invalid:27017/app|1" \
+	"part of a replica set|$mongo|mongodb://H2.invalid/app?replicaSet=rs|1" \
+	"another database on a replica set|$mongo|mongodb://h2.invalid,h1.invalid/app_test|0" \
+	"another JDBC host|db.invalid/app|jdbc:postgresql://localhost:5432/app|0" \
+	"a host named jdbc|jdbc:5432/app|postgresql://jdbc/app|1" \
+	"a JDBC URL with a second prefix|db.invalid/app|jdbc:mysql:replication://db.invalid:3306,spare.invalid:3306/app|1" \
+	"a JDBC host before one with a login|db.invalid/app|jdbc:mysql://db.invalid:3306,u:p@h1.invalid:3306/app|1" \
+	"a comma in the login of another host|mongodb://a,b@live.invalid/app|mongodb://a,b@dev.invalid/app|0" \
+	"a comma in the login of a production host|mongodb://a,b@live.invalid/app|mongodb://a,b@dev.invalid,live.invalid/app|1" \
+	"a relative production path|./data/prod.db|data/prod.db|1" \
+	"a relative production path in a parent|../data/prod.db|$tmpd/new.db|1"; do
+	IFS='|' read -r name entry a want <<<"$case"
+	printf 'Sandbox env: APP_DATA\nProduction data: %s\n' "$entry" >"$s/sg/AGENTS.md"
+	save_lists
+	sgr APP_DATA="$a" bash "$sg" -- echo RAN
+	code=$?
+	if [ "$want" = 1 ]; then ran='' end='sandbox: refused'; else ran=RAN end='sandbox: ok APP_DATA'; fi
+	if [ "$code" = "$want" ] && [ "$(cat "$s/out")" = "$ran" ] && last "$end"; then
+		ok "sandbox-guard: exit $want on $name"
+	else bad "sandbox-guard: exit $want on $name"; fi
+done
 rm "$s/sg/AGENTS.md"
 save_lists
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
