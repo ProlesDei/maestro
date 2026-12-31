@@ -422,3 +422,31 @@ allowed
 gate 0 "$would_merge" ''
 conflict 'settings name the base over the notes' 'Base branch: base' "$two" ''
 allowed
+
+# first_settings <name> [<file the PR adds>]: the base has no settings file or merge rule.
+first_settings() {
+    git checkout -qf --detach "$G"
+    if [[ -n ${2-} ]]; then
+        mkdir -p "$(dirname "$2")"
+        printf 'Settings format: 2\nProject: one\n' >"$2"
+        git add "$2"
+    fi
+    echo change >feature
+    git commit -qam 'first settings'
+    H=$(git rev-parse HEAD) target=base tested=$G
+    git checkout -q --detach "$G"
+    git merge -q --no-ff "$H" -m merged
+    result=$(git rev-parse HEAD)
+    git checkout -q --detach "$G"
+    git push -qf origin "$H:refs/heads/topic" "$result:refs/heads/result"
+    start "$1"
+    open
+}
+first_settings 'the PR that adds the first settings file' .maestro/project.conf
+refused 8 'first .maestro/project.conf'
+first_settings 'a repo with no settings file keeps merging'
+allowed
+first_settings 'a setup PR whose head is not in this clone' .maestro/project.conf
+git clone -q --single-branch -b base "$tmp/origin" "$tmp/shallow"
+cd "$tmp/shallow"
+refused 8 'first .maestro/project.conf'
