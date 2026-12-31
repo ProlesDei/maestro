@@ -82,6 +82,8 @@ if [[ -n ${HELPER-} ]]; then
 	[[ ${GH_REPO-} == team/origin && ${GH_HOST-} == "$FORGE" ]] || { touch "$HOME/wrong"; exit 1; }
 	case "$*" in
 	'pr edit 21 --body -Release 2/3' | 'pr create --fill --title -Release 2/3') [[ $# == 5 && $5 == '-Release 2/3' ]] || exit 1; echo preserved ;;
+	'pr create -f --title -Release 2/3' | 'pr create --fill-first --title -Release 2/3' | 'pr create --fill-verbose --title -Release 2/3')
+		[[ $# == 5 && $3 == "$FILL" && $5 == '-Release 2/3' ]] || exit 1; echo preserved ;;
 	'pr create --base main --head topic --title -Release 2/3 --body-file body') [[ $8 == '-Release 2/3' ]] || exit 1; echo created ;;
 	'api -X POST repos/{owner}/{repo}/pulls -f base=main -f head=topic -f title=-Release 2/3 -F body=@body -F draft=false') [[ ${10} == 'title=-Release 2/3' ]] || exit 1; echo '{"html_url":"created"}' ;;
 	'pr create --base dev --head topic --title -Release notes --body-file body') echo created ;;
@@ -224,6 +226,15 @@ grep -qx 'sandbox: refused' "$tmp/err"
 grep -qx protected 'other data/nested/live.db'
 APP_DATA="$PWD/test.db" expect 0 bash "$wp/sandbox-guard.sh"
 echo 'ok: hard links into a listed directory are refused and unrelated links are allowed'
+mkdir -p 'sandbox data/nested'
+ln 'other data/nested/live.db' 'sandbox data/nested/test.db'
+APP_DATA="$PWD/sandbox data" expect 1 bash "$wp/sandbox-guard.sh" -- bash -c 'echo changed >"$APP_DATA/nested/test.db"'
+grep -qx 'sandbox: refused' "$tmp/err"
+grep -qx protected 'other data/nested/live.db'
+rm 'sandbox data/nested/test.db'
+ln separate.db 'sandbox data/nested/test.db'
+APP_DATA="$PWD/sandbox data" expect 0 bash "$wp/sandbox-guard.sh"
+echo 'ok: a sandbox directory cannot contain a hard link into a listed production directory'
 
 rm -f "$tmp/called"
 ev=.git/maestro/evidence/pr-21
@@ -394,6 +405,14 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	expect 10 bash "$wp/pr.sh" create --fill --title '-Release 2/3' --repo=team/other
 	[[ ! -e $tmp/called ]]
 	echo 'ok: dash-prefixed bodies and titles after --fill pass unchanged without hiding overrides'
+	for fill in -f --fill-first --fill-verbose; do
+		FILL=$fill expect 0 bash "$wp/pr.sh" create "$fill" --title '-Release 2/3'
+		grep -qx preserved "$tmp/out"
+		rm "$tmp/called"
+		expect 10 bash "$wp/pr.sh" create "$fill" --title '-Release 2/3' -R team/other
+		[[ ! -e $tmp/called ]]
+	done
+	echo 'ok: -f, --fill-first and --fill-verbose preserve dash-prefixed titles and still reject overrides'
 	expect 0 bash "$wp/pr.sh" edit 21 --body "$LINK" --title "$LINK"
 	grep -qx edited "$tmp/out"
 	expect 0 bash "$wp/pr.sh" edit "https://$FORGE/team/origin/pull/21" -b "$LINK" -t "$LINK"

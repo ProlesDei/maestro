@@ -336,6 +336,21 @@ policy 'QA can merge without the marker' 'outside if ~/marker'
 merge
 merged "$moved_merge"
 check 4 "$moved_merge" "onto an untested base $disjoint"
+export REAL_GIT
+REAL_GIT=$(command -v git)
+cat >"$tmp/bin/git" <<'STUB'
+#!/usr/bin/env bash
+if [[ $* == 'remote -v' && -e $fixture/$(cat "$fixture/count").remote ]]; then
+    touch "$HOME/marker"
+fi
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$tmp/bin/git"
+mark_on_remote() {
+    name="$mode $1 refuses an owner marker created during the final remote check"
+    echo 0 > "$fixture/count"
+    mv "$fixture/$steps.mark" "$fixture/$steps.remote"
+}
 for mode in graphql rest; do
     export MAESTRO_GH_MODE=$mode
     reset_fixture "$mode merge-gate refuses an owner marker created during the final PR read" "$(git rev-parse HEAD)"
@@ -347,6 +362,9 @@ for mode in graphql rest; do
     touch "$fixture/$steps.mark"
     verify 8 '' 'Merged by: outside' "$scripts/merge-gate.sh" 1
     rm "$tmp/marker"
+    mark_on_remote merge-gate
+    verify 8 '' 'Merged by: outside' "$scripts/merge-gate.sh" 1
+    rm "$tmp/marker"
     view="pr view 1 --json $fields"
     reset_fixture "$mode merge-reviewed refuses an owner marker created during the final PR read" "$(git rev-parse HEAD)"
     retarget_view base
@@ -354,7 +372,17 @@ for mode in graphql rest; do
     touch "$fixture/$steps.mark"
     check 8 '' 'Merged by: outside'
     rm "$tmp/marker"
+    mark_on_remote merge-reviewed
+    check 8 '' 'Merged by: outside'
+    rm "$tmp/marker"
 done
+rm "$tmp/bin/git"
+reset_fixture 'REST refuses an owner marker created during the final branch lookup' "$(git rev-parse HEAD)"
+retarget_view base
+retarget_view base
+touch "$fixture/$steps.mark"
+verify 8 '' 'Merged by: outside' "$scripts/../../maestro-working-principles/scripts/pr.sh" merge 1 --merge --delete-branch --match-head-commit "$H"
+rm "$tmp/marker"
 unset MAESTRO_GH_MODE
 policy 'base notes alone stop QA before any merge call' '' '- Merged by: outside'
 printf 'Merged by: qa\n' >AGENTS.md

@@ -66,8 +66,7 @@ release_url=$(post_release_url "$trusted")
 merge_at_base() {
 	local base=$1
 	check_open_pr
-	enforce_merge_rules
-	out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
+	out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || [[ $? != 8 ]] || die 8 "$out"
 }
 merge_at_base "$base"
 view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "merge state unknown: gh couldn't read PR $pr: $out"
