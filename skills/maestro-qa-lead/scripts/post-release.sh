@@ -4,6 +4,7 @@ post_release_dir=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 # post_release_url [<what resolve-base.sh printed>]: asks it when not given.
 # While a settings file is in use, only the base branch's own files count.
+# shellcheck disable=SC2120
 post_release_url() (
 	trusted=${1-} set='' url=''
 	# shellcheck source=skills/maestro-working-principles/scripts/resolve-base.sh
