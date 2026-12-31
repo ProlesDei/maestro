@@ -110,36 +110,62 @@ if [ ${#vars[@]} -gt 0 ] && [ ${#prod[@]} = 0 ]; then
 fi
 
 norm() { # absolute path with ., .. and // dropped
-	local out='' part IFS=/
-	set -f
-	for part in $1; do
-		case $part in '' | .) ;; ..) out=${out%/*} ;; *) out=$out/$part ;; esac
+	local out='' pending=$1/ part target links=0
+	while [ -n "$pending" ]; do
+		part=${pending%%/*}
+		pending=${pending#*/}
+		case $part in
+			'' | .) continue ;;
+			..) out=${out%/*}; continue ;;
+		esac
+		if [ -L "$out/$part" ]; then
+			links=$((links + 1))
+			[ "$links" -le 40 ] || return 1
+			target=$(readlink "$out/$part" 2>/dev/null && printf .) || return 1
+			target=${target%$'\n'.}
+			case $target in /*) out='' ;; esac
+			pending=$target/$pending
+		else
+			out=$out/$part
+		fi
 	done
-	set +f
-	printf '%s\n' "${out:-/}"
+	printf '%s/\n' "$out"
 }
 
+file_uri() { case $1 in [Ff][Ii][Ll][Ee]:/*) return 0 ;; *) return 1 ;; esac; }
+
 resolve() { # absolute, physical path; parts that don't exist yet are kept as written
-	local p=$1 rest='' base
+	local p=$1 decoded='' hex byte LC_ALL=C
+	if file_uri "$p"; then
+		p=${p#*:}
+		p=${p%%[?#]*}
+		case $p in
+			//*/*) p=${p#//}; p=/${p#*/} ;;
+			//*) p=/ ;;
+		esac
+		while [[ $p == *%* ]]; do
+			decoded=$decoded${p%%\%*}
+			p=${p#*%}
+			hex=${p:0:2}
+			case $hex in 00) return 1 ;; [[:xdigit:]][[:xdigit:]]) ;; *) return 1 ;; esac
+			printf -v byte '%b' "\\x$hex"
+			decoded=$decoded$byte
+			p=${p:2}
+		done
+		p=$decoded$p
+	fi
 	case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
 	case $p in /*) ;; *) p=$PWD/$p ;; esac
-	p=$(norm "$p")
-	while [ "$p" != / ] && [ ! -d "$p" ]; do
-		rest=/${p##*/}$rest
-		p=${p%/*}
-		[ -n "$p" ] || p=/
-	done
-	base=$(cd "$p" 2>/dev/null && pwd -P) || base=$p
-	[ "$base" = / ] && base=
-	base=$base$rest
-	printf '%s\n' "${base:-/}"
+	norm "$p"
 }
 
 entry_path() { case $1 in /* | \~ | \~/*) return 0 ;; *) return 1 ;; esac; }
-value_path() { case $1 in /* | \~ | \~/* | .*) return 0 ;; *:*) return 1 ;; *) return 0 ;; esac; }
+value_path() { case $1 in /* | \~ | \~/* | .*) return 0 ;; *:*) file_uri "$1" ;; *) return 0 ;; esac; }
 
 overlaps() { # one path equals the other or sits inside it
-	local a=${1%/}/ b=${2%/}/
+	local a b
+	a=$(resolve "$1") || return 0
+	b=$(resolve "$2") || return 0
 	case $a in "$b"*) return 0 ;; esac
 	case $b in "$a"*) return 0 ;; esac
 	return 1
@@ -181,7 +207,7 @@ for name in ${vars[@]+"${vars[@]}"}; do
 		hit=
 		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
 			hit=1
-		elif entry_path "$entry" && value_path "$val" && overlaps "$(resolve "$val")" "$(resolve "$entry")"; then
+		elif { entry_path "$entry" || file_uri "$entry"; } && value_path "$val" && overlaps "$val" "$entry"; then
 			hit=1
 		fi
 		if [ -n "$hit" ]; then
