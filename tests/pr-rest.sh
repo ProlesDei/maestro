@@ -105,6 +105,8 @@ rm race moved
 : >calls
 [ "$(bash "$qa/merge-gate.sh" 7)" = "$M" ]
 [ -f deleted ]
+[ "$(awk '/\/pulls\/7$/ {reads++} /^api -X PUT / {print reads; exit}' calls)" = 2 ]
+echo 'ok: REST merge uses the last checked target for branch cleanup'
 [ "$(grep -c '^api graphql' calls)" = 1 ]
 echo 'ok: REST merge pins reviewed sha, deletes branch and probes once'
 touch available
