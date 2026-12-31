@@ -824,6 +824,155 @@ given_base_is_whole() {
 	t "review-prep refuses it" eval '[ "$rc" = 2 ] && err "invalid base branch: main backup"'
 }
 
+switched_origin() {
+	local cap=1 name
+	for name in alpha beta; do
+		repo 'Base branch: development' '' trunk development
+		m checkout -q development
+		[ $name = alpha ] || cap=8
+		printf 'Round cap: %s\nParallel QA: %s\nPost-release check: https://%s.invalid/\n' "$cap" "$([ $name = beta ] && echo yes || echo no)" $name >"$s/m/.maestro/project.conf"
+		save $name
+		m push -q origin development
+		m checkout -q trunk
+		mv "$s/o.git" "$s/$name.git"
+	done
+	m remote set-url origin "$s/alpha.git"
+	r bash "$wp/setting.sh" get 'Round cap'
+	t "the new origin's round cap" line 1
+	m update-ref refs/remotes/origin/development development
+	r bash "$wp/setting.sh" lines 'Parallel QA'
+	t "the new origin's parallel QA" line 'Parallel QA: no'
+	m update-ref refs/remotes/origin/development development
+	r bash "$wp/setting.sh" get --base development 'Post-release check'
+	t "the new origin's URL with a given base" line https://alpha.invalid/
+	m update-ref refs/remotes/origin/development development
+	r bash "$qa/post-release.sh"
+	t "post-release asks the new origin's URL" eval 'grep -q "https://alpha.invalid/\$" "$FX/curl" && ! grep -q beta "$FX/curl"'
+}
+prune_checks_its_base() {
+	repo 'Base branch: development' '' trunk
+	m branch maestro/x trunk
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run --main trunk
+	t "prune-safe refuses a --main that isn't the base" no_base "trunk isn't the project's base branch; development is"
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run --main development
+	t "prune-safe takes the base as --main" eval '[ "$rc" = 0 ] && line "kept=maestro/x unmerged"'
+	m config remote.origin.fetch '+refs/heads/trunk:refs/remotes/origin/trunk'
+	git -C "$s/o.git" update-ref -d refs/heads/development
+	m branch maestro/y development
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run --main development
+	t "prune-safe refuses a deleted --main its clone still tracks" no_base "can't fetch origin/development"
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
+	t "prune-safe refuses a deleted base its clone still tracks" no_base "can't fetch origin/development"
+}
+broken_settings_links() {
+	local link
+	for link in gone.conf project.conf; do
+		repo '' '' trunk
+		m checkout -q trunk
+		ln -sf "$link" "$s/m/.maestro/project.conf"
+		save link
+		m push -q origin trunk
+		H=$(m rev-parse HEAD)
+		r bash "$wp/resolve-base.sh"
+		t "the resolver refuses a link to $link" no_base "project.conf may hide its base branch"
+		for c in check rules "get Project" "lines --commit $H Project"; do
+			r bash "$wp/setting.sh" $c
+			t "setting.sh ${c%% *} refuses a link to $link" eval '[ "$rc" = 9 ] && quiet'
+		done
+		H=$(m rev-parse main)
+		targets trunk
+		approve_head
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "merge-gate refuses a link to $link" eval '[ "$rc" != 0 ] && quiet'
+	done
+}
+safety_notes_add_up() {
+	repo $'Sandbox env: none\nProduction data: none' ''
+	m checkout -q trunk
+	printf 'Sandbox env: APP_DATA\nProduction data: /srv/trunk\n' >"$s/m/CLAUDE.md"
+	save claude
+	m push -q origin trunk
+	r env APP_DATA=/srv/trunk/x bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "none in AGENTS.md never clears CLAUDE.md's lists" eval '[ "$rc" = 1 ] && quiet'
+	r env APP_DATA=/srv/test bash "$wp/sandbox-guard.sh" -- echo RAN
+	t "and a clean value passes" line RAN
+}
+two_remotes() {
+	local c
+	repo '' '' trunk
+	pr_clone single
+	m remote rename origin one
+	m remote add two "file://$s/o.git"
+	for c in rules check "get Project" "get --base trunk Project" "get Screen\ proof" "lines Merged\ by"; do
+		eval "r bash \"\$wp/setting.sh\" $c"
+		t "setting.sh $c refuses" eval '[ "$rc" = 9 ] && quiet && err "multiple remotes and no origin"'
+	done
+	r bash "$wp/resolve-base.sh"
+	t "the resolver refuses" no_base "multiple remotes and no origin"
+	m remote rename two origin
+	r bash "$wp/setting.sh" get 'Round cap'
+	t "a remote named origin settles it" line 1
+}
+clones_that_hide_a_base() {
+	local kind names
+	for names in development ''; do
+		repo '' ''
+		m checkout -q development
+		mkdir -p "$s/m/.maestro"
+		printf 'Settings format: 2\nMerged by: outside\n%s\n' "${names:+Base branch: $names}" >"$s/m/.maestro/project.conf"
+		save integration
+		m push -q origin development
+		for kind in full shallow single; do
+			rm -rf "$s/m"
+			case $kind in
+			full) git clone -q "file://$s/o.git" "$s/m" ;;
+			shallow) git clone -q --depth 1 "file://$s/o.git" "$s/m" ;;
+			single) git clone -q --single-branch "file://$s/o.git" "$s/m" ;;
+			esac
+			r bash "$wp/resolve-base.sh"
+			case $kind:$names in
+			full:development) t "a full clone refuses the named base" unconfirmed_base ;;
+			full:) t "a full clone warns of settings off the base" eval 'line "trunk default settings" && err "origin/development has one"' ;;
+			*) t "a $kind clone refuses${names:+ with $names named}" no_base "this clone lacks some origin branches" ;;
+			esac
+		done
+		r bash "$wp/resolve-base.sh" trunk
+		t "an explicit default passes" line "trunk argument"
+		m remote set-branches origin '*'
+		m fetch -q origin
+		r bash "$wp/resolve-base.sh"
+		t "the suggested fetch completes the clone" eval '! err "this clone lacks"'
+	done
+	repo 'Base branch: trunk' '' development
+	rm -rf "$s/m"
+	git clone -q --depth 1 "file://$s/o.git" "$s/m"
+	r bash "$wp/resolve-base.sh"
+	t "trunk naming itself settles a shallow clone" line "trunk AGENTS.md"
+}
+bold_notes() {
+	local note
+	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development'; do
+		repo "$note" ''
+		r bash "$wp/resolve-base.sh"
+		t "trunk's $note names the base" line "development AGENTS.md"
+		repo '' ''
+		m checkout -q development
+		echo "$note" >"$s/m/AGENTS.md"
+		save notes
+		m push -q origin development
+		m checkout -q trunk
+		r bash "$wp/resolve-base.sh"
+		t "development's $note needs trunk to confirm it" unconfirmed_base
+	done
+	for note in '- **Merged by:** outside' '* **Merged by**: outside' '- **Merged by: outside**'; do
+		repo "$note" ''
+		targets trunk
+		approve_head
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "$note stops the merge" eval '[ "$rc" = 8 ] && quiet && err "Merged by: outside"'
+	done
+}
+
 one_place() {
 	local others
 	others=$(grep -rlE 'ls-remote --symref|origin/HEAD|defaultBranchRef|base-branch\.sh"' "$sk" --include='*.sh' | sed 's@.*/@@' | sort | tr '\n' ' ')
@@ -838,7 +987,8 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
-	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix"
+	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
+	switched_origin prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

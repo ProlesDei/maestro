@@ -47,9 +47,16 @@ set -u
 
 conf=.maestro/project.conf
 base_remote=$(git remote 2>/dev/null) || base_remote=''
-case $base_remote in '' | *$'\n'*) base_remote=origin ;; esac
+base_ambiguous=''
+case $base_remote in
+'') base_remote=origin ;;
+*$'\n'*)
+	case $'\n'$base_remote$'\n' in *$'\n'origin$'\n'*) ;; *) base_ambiguous=1 ;; esac
+	base_remote=origin ;;
+esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
+one_remote() { [ -z "$base_ambiguous" ] || base_fail 'multiple remotes and no origin; name the project remote origin'; }
 
 # at <"<commit>:" | "<folder>/"> <path>: text is the file's there, a link
 # followed as a checkout follows it; 1 when there is none, 2 when it can't be
@@ -67,7 +74,8 @@ at() {
 	git rev-parse -q --verify "$1$2" >/dev/null 2>&1 || return 1
 	found=$(printf '%s\n' "$1$2" | git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' 2>/dev/null)
 	case $found in
-	dangling* | loop* | notdir* | *' tree') return 1 ;;
+	dangling* | loop* | notdir*) [ "$2" != "$conf" ] || return 2; return 1 ;;
+	*' tree') return 1 ;;
 	*' blob') text=$(git cat-file blob "${found% blob}" 2>/dev/null | LC_ALL=C tr -d '\r'; exit "${PIPESTATUS[0]}") || return 2 ;;
 	*) return 2 ;;
 	esac
@@ -92,6 +100,17 @@ noted() {
 	printf '%s\n' "$text" | LC_ALL=C awk -v key="$1" '{
 		sub(/^[ \t]*[-*]?[ \t]*/, "")
 		if (key == "Parallel QA" || key == "Merged by") sub(/^\140/, "")
+		if (key != "Sandbox env" && key != "Production data") {
+			sub(/^[*_]+/, "")
+			if (index($0, key) == 1) {
+				v = substr($0, length(key) + 1)
+				if (sub(/^[*_]*:([*_]*[ \t]|[*]*)/, "", v)) {
+					sub(/[*]+[ \t\r]*$/, "", v)
+					sub(/^[ \t]*[*]+/, "", v)
+					$0 = key ":" v
+				}
+			}
+		}
 		if (index($0, key ":") != 1) next
 		v = substr($0, length(key) + 2)
 		gsub(/[\140\r]/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)
@@ -168,6 +187,12 @@ ask_default() {
 	fi
 	return 1
 }
+fetches_all() {
+	case $(git config --get-all "remote.$base_remote.fetch") in
+	*'refs/heads/*:refs/remotes/'"$base_remote"'/*'*) return 0 ;;
+	esac
+	return 1
+}
 # see_default: fetch the default branch where this clone may lack it: one set to
 # fetch only some branches, or one with no origin/HEAD, which a full clone has,
 # and no settings file in sight. A failed fetch is an error; no answer from
@@ -177,12 +202,9 @@ see_default() {
 	git remote get-url "$base_remote" >/dev/null 2>&1 || base_fail "no remote to read $default from"
 	current=$(tip_of "$default") || current=''
 	if [ -z "$current" ]; then
-		case $(git config --get-all "remote.$base_remote.fetch") in
-		*'refs/heads/*:refs/remotes/'"$base_remote"'/*'*)
-			if in_use && ! on_base "$default"; then
-				base_fail "no $base_remote/$default to read the base branch from; run git fetch $base_remote $default:refs/remotes/$base_remote/$default"
-			fi ;;
-		esac
+		if fetches_all && in_use && ! on_base "$default"; then
+			base_fail "no $base_remote/$default to read the base branch from; run git fetch $base_remote $default:refs/remotes/$base_remote/$default"
+		fi
 	elif [ "$current" = "$default_oid" ]; then
 		return 0
 	fi
@@ -192,6 +214,12 @@ see_default() {
 	default_oid=$current
 }
 
+fetch_hint() {
+	local hint="run git fetch $base_remote $1:refs/remotes/$base_remote/$1" rc=0
+	GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code --refs "$base_remote" "refs/heads/$1" >/dev/null 2>&1 </dev/null || rc=$?
+	[ "$rc" != 2 ] || hint="$base_remote has no branch $1; push it first, then $hint"
+	echo "$hint"
+}
 fetch_tip() {
 	local attempt
 	for attempt in 0 1 2 3 4 5; do
@@ -200,7 +228,7 @@ fetch_tip() {
 		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" \
 			"+refs/heads/$1:refs/remotes/$base_remote/$1" >/dev/null 2>&1 </dev/null && return 0
 	done
-	base_fail "can't fetch $base_remote/$1; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
+	base_fail "can't fetch $base_remote/$1; $(fetch_hint "$1")"
 }
 
 project_at() { bash "$base_scripts/setting.sh" get --commit "$1" Project; }
@@ -229,7 +257,7 @@ emit_base() {
 	if [ -n "$pin" ]; then
 		if [ "$branch" != "$default" ]; then
 			[ "$pin" != --sandbox ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
-				base_fail "no $base_remote/$branch to read; run git fetch $base_remote $branch:refs/remotes/$base_remote/$branch"
+				base_fail "no $base_remote/$branch to read; $(fetch_hint "$branch")"
 			if ! (fetch_tip "$branch"); then
 				case $pin in --preflight | --gate) ;; *) exit 9 ;; esac
 				echo "$branch -"
@@ -247,6 +275,7 @@ emit_base() {
 	elif [ -z "$only" ]; then
 		echo "$branch $source$suffix"
 	elif [ -n "$suffix" ]; then
+		[ "$branch" = "$default" ] || [ -z "$(tip_of "$branch")" ] || fetch_tip "$branch"
 		echo "$branch $source"
 	fi
 }
@@ -260,11 +289,19 @@ base_decode='
 	}
 '
 
+branch_tips() (
+	set -o pipefail
+	if fetches_all; then
+		git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote"
+	else
+		GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null |
+			awk '{ sub(/^refs\/heads\//, "", $2); print $1, $2 }'
+	fi | awk -v skip="$default_oid" 'NF == 2 && $1 != skip {print $1, $2}'
+)
+
 declaration_tips() (
 	set -o pipefail
-	local refs
-	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote" |
-		awk -v skip="$default_oid" 'NF == 2 && $1 != skip {print $1, $2}') || return 1
+	local refs=$1
 	[ -n "$refs" ] || return 0
 	awk -v conf="$conf" '!seen[$1]++ {
 		print $1 ":" conf
@@ -276,8 +313,8 @@ declaration_tips() (
 		git cat-file --batch |
 		LC_ALL=C awk "$base_decode"'
 			NR == FNR { tip[$2] = $1; next }
-			{ gsub(/[\140\r]/, "") }
-			sub(/^[ \t]*[-*]?[ \t]*Base branch[ \t]*:[ \t]*/, "") {
+			{ gsub(/[\140\r*]/, "") }
+			sub(/^[ \t]*-?[ \t]*_*Base branch_*[ \t]*:(_+[ \t])?[ \t]*/, "") {
 				branch = decode_base($1)
 				if (branch in tip) {
 					print tip[branch], branch
@@ -291,8 +328,18 @@ require_confirmation() {
 }
 
 check_fetched_bases() {
-	local oid branch base by broken text tips remote
-	tips=$(declaration_tips) || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	local oid branch base by broken text refs tips remote other=missing
+	local fix="run git remote set-branches $base_remote '*' && git fetch $base_remote, or add 'Base branch: $default' to AGENTS.md on $base_remote/$default"
+	if refs=$(branch_tips); then
+		other=$(awk 'NF { print $1 }' <<<"$refs" | git cat-file --batch-check 2>/dev/null | awk '$2 == "missing"')
+	elif fetches_all; then
+		base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+	fi
+	if [ -n "$other" ]; then
+		has "$default_oid" || base_fail "this clone lacks some $base_remote branches, and one may name another base; $fix"
+		echo "base-branch: using $default; this clone lacks some $base_remote branches, and one may name another base; $fix" >&2
+	fi
+	tips=$(declaration_tips "$refs") || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
 	while read -r oid branch; do
 		[ -n "$oid" ] || continue
 		declared "$oid:"
@@ -308,6 +355,12 @@ check_fetched_bases() {
 		fi
 		require_confirmation "$base_remote/$branch"
 	done <<<"$tips"
+	if [ -n "$refs" ] && ! has "$default_oid"; then
+		other=$(awk -v conf="$conf" '{ print $1 ":" conf, $2 }' <<<"$refs" |
+			git cat-file --batch-check='%(objecttype) %(rest)' 2>/dev/null | awk '$1 == "blob" && !n++ { print $2 }')
+		[ -z "$other" ] ||
+			echo "base-branch: using $default, which has no $conf; $base_remote/$other has one. If $other is the base, add 'Base branch: $other' to AGENTS.md on $base_remote/$default" >&2
+	fi
 }
 
 checkout_warning_only() {
@@ -368,11 +421,12 @@ resolve_base() {
 	case ${1-} in
 	--settings) only=1 ;;
 	--merge) if [ "$#" = 1 ]; then pin=$1; else pin=--gate merge_target=$2; fi ;;
-	--git-only) ;;
+	--git-only) given=${2-} ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;
 	esac
+	one_remote
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	if [ -n "$default_oid" ]; then
 		local -x GIT_ALLOW_PROTOCOL=''
@@ -406,9 +460,9 @@ check_base_confirmation() ( resolve_base >/dev/null )
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
 	0: | 1:--settings | 1:--rules | 1:--merge | 1:--git-only) ;;
-	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only]' >&2; exit 2 ;;
-	1:*) valid_branch "$1" || { echo "base-branch: invalid base branch: $1" >&2; exit 2; } ;;
-	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only]' >&2; exit 2 ;;
+	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only [<branch>]]' >&2; exit 2 ;;
+	1:* | 2:--git-only) valid_branch "${2-$1}" || { echo "base-branch: invalid base branch: ${2-$1}" >&2; exit 2; } ;;
+	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only [<branch>]]' >&2; exit 2 ;;
 	esac
 	resolve_base "$@"
 fi
