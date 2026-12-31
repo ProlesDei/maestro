@@ -46,6 +46,14 @@ enforce_merge_rules() {
 	done <<<"$maestro_merge_rules"
 }
 
+merge_rules_valid() {
+	local maestro_merge_rules
+	while IFS= read -r maestro_merge_rules; do
+		(enforce_merge_rules) 2>/dev/null
+		[[ $? != 9 ]] || return 1
+	done
+}
+
 check_gate_policy() {
 	local key
 	key=$(merge_policy_key "${pr:?}" "$1") || key=''

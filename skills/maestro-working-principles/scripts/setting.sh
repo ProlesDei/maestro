@@ -98,6 +98,7 @@ else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	[[ -n $mainwt && $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || fail 'run inside a git worktree'
 	tip=''
+	[ -n "$commit" ] || one_remote
 	[ -n "$commit" ] || no_dead_link
 	if [ -n "$commit" ]; then
 		git cat-file -e "$commit^{commit}" 2>/dev/null || fail "can't read base commit"
@@ -119,7 +120,7 @@ else
 		fi
 		base=${found%% *}
 		[ "$mode" = --settings ] || tip=${found#* }
-	elif [ "$mode" = --rules ] && [ "$cmd" != check ]; then
+	elif [ "$cmd" != check ] || [ -z "$(tip_of "$base")" ]; then
 		valid_branch "$base" || fail "invalid base branch"
 		fetch_tip "$base"
 	fi
@@ -135,8 +136,7 @@ else
 		checkout=1
 	elif [ $rc = 1 ]; then
 		if [ -z "$tip" ] && ! on_base "$base"; then
-			[ -n "$found" ] || [ -f "$mainwt/$conf" ] || none
-			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; run git fetch origin $base:refs/remotes/origin/$base"
+			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; $(fetch_hint "$base")"
 		fi
 		[ "$cmd" = lines ] && { [ -n "$found$commit" ] || [ "$mode" = --rules ]; } || none
 		text=''
@@ -269,7 +269,7 @@ while [ -n "$keys" ]; do
 			found=$(noted "$k")
 			[ -n "$found" ] || continue
 			printf '%s\n' "$found"
-			[ "$k" = 'Merged by' ] || break
+			case $k in 'Merged by' | 'Sandbox env' | 'Production data') ;; *) break ;; esac
 		done
 	done
 done

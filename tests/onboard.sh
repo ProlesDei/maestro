@@ -481,6 +481,155 @@ run 1
 has 'missing: tests'
 echo 'ok: the npm placeholder does not count as a test command'
 
+publish() {
+	git add -A
+	git -c user.name=t -c user.email=t@t commit -qm update --allow-empty
+	git push -q origin "HEAD:refs/heads/$1"
+	git fetch -q origin
+}
+git init -q --bare -b main "$s/checks.git"
+git clone -q "$s/checks.git" "$s/checks" 2>/dev/null
+cd "$s/checks"
+git checkout -qB main
+echo ok >"$s/mode"
+settings='Settings format: 2\nProject: sample\nCheck: npm run check\nMerged by: qa\nBase branch: %s\n'
+for gap in 'hosted CI' tests staging 'agent notes'; do settings="${settings}Accepted gap: $gap\n"; done
+mkdir .maestro
+printf "$settings" main >"$conf"
+printf 'Base branch: main\n' >AGENTS.md
+echo '{"scripts":{"check":"touch \"$HOME/check-ran\"","lint":"true"}}' >package.json
+publish main
+run 0
+has 'ok: base branch'
+has 'ok: Check'
+lacks 'install on base'
+run 0 --template
+has 'Base branch: main'
+lacks 'PRs targeting main'
+printf 'Notes\n' >AGENTS.md
+grep -v '^Base branch:' "$conf" >"$s/local"
+mv "$s/local" "$conf"
+run 0 --template
+has 'Base branch: main'
+publish main
+run 0 --template
+has 'Base branch: development'
+has 'PRs targeting main'
+echo 'ok: a template keeps a named main and replaces an inferred one'
+
+printf "$settings" main >"$conf"
+for check in 'npm run nope' 'pnpm run nope' 'npm run nope -- --fast'; do
+	sed "s/^Check: .*/Check: $check/" "$conf" >"$s/local"
+	cp "$s/local" "$conf"
+	publish main
+	run 1
+	has 'missing: Check'
+done
+printf 'Check: npm run lint\n' >>"$conf"
+publish main
+run 1
+has 'missing: Check'
+for check in 'npm run lint' 'pnpm run check' 'npm --prefix app run nope'; do
+	grep -v '^Check:' "$conf" >"$s/local"
+	echo "Check: $check" >>"$s/local"
+	cp "$s/local" "$conf"
+	publish main
+	run 0
+	has 'ok: Check'
+done
+[ ! -e "$s/check-ran" ] || fail 'ran a check command'
+echo 'ok: onboarding looks up npm scripts without running them'
+
+for note in 'Merged by: nobody' '- **Merged by:** later'; do
+	printf 'Merged by: outside\n%s\n' "$note" >CLAUDE.md
+	publish main
+	run 1
+	has 'missing: Merged by'
+	git rm -q --cached CLAUDE.md
+	rm CLAUDE.md
+	run 1
+	has 'missing: Merged by'
+	publish main
+	run 0
+	has 'ok: Merged by'
+done
+echo 'ok: an invalid merge rule in the notes blocks onboarding'
+
+printf 'format 1\n' >.maestro/manifest
+run 1
+has 'missing: install on base'
+publish main
+run 0
+has 'ok: install on base'
+git rm -q --cached .maestro/manifest
+printf 'home 1\n' >.maestro/manifest
+echo manifest >.maestro/.gitignore
+publish main
+run 0
+lacks 'install on base'
+rm .maestro/manifest .maestro/.gitignore
+mkdir "$s/checks/.maestro/skills"
+cp -R "$wp" "$wp/../maestro-qa-lead" .maestro/skills/
+echo skills >.maestro/.gitignore
+publish main
+rc=0
+bash .maestro/skills/maestro-working-principles/scripts/onboard-check.sh >"$s/out" 2>"$s/err" || rc=$?
+[ "$rc" = 1 ] || fail 'a repo install with no manifest passed'
+has 'missing: install on base'
+rm -rf .maestro/skills .maestro/.gitignore
+echo 'ok: a repo install needs its manifest on the base and a home install does not'
+
+printf 'Base branch: develop\n' >AGENTS.md
+rm "$conf"
+publish main
+git checkout -qb develop
+git push -q origin develop:staging
+printf "$settings" staging >"$conf"
+publish develop
+run 1
+has 'missing: base branch'
+has 'Name develop as the base in every published settings file and agent note.'
+printf "$settings" develop >"$conf"
+publish develop
+run 0
+has 'ok: base branch'
+printf 'Base branch: staging\n' >CLAUDE.md
+publish develop
+run 1
+has 'missing: base branch'
+git rm -q --cached CLAUDE.md
+rm CLAUDE.md
+printf 'Base branch: develop\nBase branch: staging\n' >AGENTS.md
+rm "$conf"
+publish main
+publish develop
+rc=0
+bash "$wp/scripts/resolve-base.sh" --merge >/dev/null 2>&1 || rc=$?
+[ "$rc" = 9 ] || fail 'merge accepted two bases in one file'
+run 1
+has 'missing: base branch'
+printf "$settings" develop >"$conf"
+printf 'Base branch: develop\nBase branch: develop\n' >AGENTS.md
+publish develop
+publish main
+run 0
+has 'ok: base branch'
+echo 'ok: published settings and notes that name another base block onboarding'
+
+git checkout -qB main
+mkdir -p .maestro
+printf "$settings" later >"$conf"
+rm AGENTS.md
+publish main
+run 1
+has 'missing: base branch'
+has 'Create later and push it to origin.'
+has 'missing: settings on base'
+git push -q origin main:later
+run 0
+has 'ok: base branch'
+echo 'ok: a base branch missing from the remote blocks onboarding'
+
 root=$wp/../..
 says() { grep -qF -- "$2" "$root/$1" || { echo "FAIL $1: missing $2"; exit 1; }; }
 recall=skills/maestro-recall/SKILL.md

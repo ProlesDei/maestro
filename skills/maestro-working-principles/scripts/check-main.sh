@@ -23,7 +23,9 @@ shared=$(git merge-base --all HEAD "$main") || {
 }
 for commit in $shared; do
 	if ! git merge-base --is-ancestor "$commit" "$sha"; then
-		printf '%s-only commits on this branch. Start a fresh branch with git checkout -b <new-branch> %s and git cherry-pick <ticket-commits> oldest first.\n' "$default" "$sha"
+		pick=' and git cherry-pick <ticket-commits> oldest first'
+		! git merge-base --is-ancestor HEAD "$main" || pick=''
+		printf '%s-only commits on this branch. Start a fresh branch with git checkout -b <new-branch> %s%s.\n' "$default" "$sha" "$pick"
 		exit 3
 	fi
 done

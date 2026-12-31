@@ -22,7 +22,7 @@ if ! learn_default || ! valid_branch "$default"; then
 	[ -z "$github" ] || default=$(gh api --method GET 'repos/{owner}/{repo}' 2>/dev/null | jq -r '.default_branch // empty')
 	valid_branch "$default" || default=''
 fi
-base='' broken=''
+base='' broken='' inferred=''
 if [ -n "$default_oid" ]; then
 	if GIT_ALLOW_PROTOCOL='' git ls-tree "$default_oid" -- "$conf" AGENTS.md CLAUDE.md >/dev/null 2>&1; then
 		GIT_ALLOW_PROTOCOL='' declared "$default_oid:"
@@ -33,8 +33,10 @@ elif [ $# = 0 ]; then
 	broken=$conf
 fi
 if [ -z "$broken" ] && { [ -z "$base" ] || [ "$base" = "$default" ]; }; then
+	named=$base
 	declared ./
-	base=${base:-$default}
+	base=${base:-$named}
+	[ -n "$base" ] || base=$default inferred=1
 fi
 if [ -n "$broken" ]; then
 	base=''
@@ -63,7 +65,7 @@ if [ $# -gt 0 ]; then
 	cat "$scripts/../references/project.conf" || exit 1
 	if [ "${2-}" = --owner-merges ]; then
 		echo 'Merged by: outside'
-	elif [ "$base" = main ]; then
+	elif [ "$base" = main ] && [ -n "$inferred" ]; then
 		base=development
 	fi
 	if [ "$base" != main ]; then echo 'Banned: PRs targeting main even if a ticket asks.'; fi
@@ -110,7 +112,22 @@ report "$state" 'project settings' 'Set up project settings' 'Give every role th
 	'The project has a .maestro/project.conf file.' 'setting.sh check --file .maestro/project.conf prints settings=ok.' \
 	'Changes to the installer.' "$conf"
 
-state=unknown base_oid='' resolved=''
+tip_readable() { GIT_ALLOW_PROTOCOL='' git ls-tree "$1" -- "$conf" >/dev/null 2>&1; }
+bases_agree() {
+	local tip f named text
+	local -x GIT_ALLOW_PROTOCOL=''
+	for tip in "$default_oid" "$base_oid"; do
+		[ -n "$tip" ] && tip_readable "$tip" || continue
+		for f in "$conf" AGENTS.md CLAUDE.md; do
+			at "$tip:" "$f" || continue
+			if [ "$f" = "$conf" ]; then named=$(file_base 2>/dev/null) || named=''
+			else named=$(noted 'Base branch' | awk '{ print $3 }' | sort -u)
+			fi
+			[ -z "$named" ] || [ "$named" = "$base" ] || return 1
+		done
+	done
+}
+state=unknown base_oid='' resolved='' absent=''
 goal='Give every role the same usable PR target.'
 if [ -n "$base" ]; then
 	state=missing
@@ -126,8 +143,19 @@ if [ -n "$base" ]; then
 	if [ "$base" = "$default" ]; then
 		base_oid=$default_oid
 	else
-		base_oid=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$base_remote" "refs/heads/$base" 2>/dev/null) || base_oid=''
+		if base_oid=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$base_remote" "refs/heads/$base" 2>/dev/null); then
+			[ -n "$base_oid" ] || absent=1
+		else
+			base_oid=''
+		fi
 		base_oid=${base_oid%%[[:space:]]*}
+	fi
+	if [ -n "$absent" ]; then
+		state=missing
+		goal="Create $base and push it to $base_remote."
+	elif ! bases_agree; then
+		state=missing
+		goal="Name $base as the base in every published settings file and agent note."
 	fi
 fi
 report "$state" 'base branch' 'Confirm a base that allows pull requests' "$goal" \
@@ -135,9 +163,9 @@ report "$state" 'base branch' 'Confirm a base that allows pull requests' "$goal"
 	'Changing branch protection.' "$conf, AGENTS.md or CLAUDE.md"
 
 state=unknown
-if [ -n "$base" ] && [ -z "$resolved" ]; then
+if [ -n "$absent" ] || { [ -n "$base" ] && [ -z "$resolved" ]; }; then
 	state=missing
-elif [ -n "$base_oid" ] && GIT_ALLOW_PROTOCOL='' git ls-tree "$base_oid" -- "$conf" >/dev/null 2>&1; then
+elif [ -n "$base_oid" ] && tip_readable "$base_oid"; then
 	if GIT_ALLOW_PROTOCOL='' at "$base_oid:" "$conf"; then
 		state=missing
 		if [ -n "$valid" ] && [ "$text" = "$(tr -d '\r' <"$conf")" ]; then state=ok; fi
@@ -149,9 +177,47 @@ report "$state" 'settings on base' 'Publish project settings on the base branch'
 	'The remote base contains .maestro/project.conf.' 'Its contents match the validated local settings.' \
 	'Changing the default branch.' "$conf"
 
+repo_install() {
+	case $scripts/ in "$(pwd -P)/.maestro/skills/"*) return 0 ;; esac
+	[ -f .maestro/manifest ] && [[ $(head -n 1 .maestro/manifest) != home* ]]
+}
+if repo_install; then
+	state=unknown
+	if [ -n "$absent" ]; then
+		state=missing
+	elif [ -n "$base_oid" ] && tip_readable "$base_oid"; then
+		GIT_ALLOW_PROTOCOL='' at "$base_oid:" .maestro/manifest
+		case $? in 0) state=ok ;; 1) state=missing ;; esac
+	fi
+	report "$state" 'install on base' 'Publish the Maestro install on the base branch' 'Give every worktree the same skills.' \
+		'The remote base contains .maestro/manifest.' 'A new worktree from the base has the Maestro skills.' \
+		'Home installs.' '.maestro/, .claude/skills/ and .agents/skills/'
+fi
+
+checks_exist() {
+	local check
+	while IFS= read -r check; do
+		[[ $check =~ ^(npm|pnpm)\ run\ ([A-Za-z0-9_][A-Za-z0-9:_.-]*)(\ --\ .*)?$ ]] || continue
+		jq -e --arg key "${BASH_REMATCH[2]}" '.scripts[$key] | strings' package.json >/dev/null 2>&1 || return 1
+	done <<<"$(get Check)"
+}
+merge_notes_valid() (
+	die() { exit "$1"; }
+	source "$scripts/../../maestro-qa-lead/scripts/merge-policy.sh" || exit 1
+	export GIT_ALLOW_PROTOCOL=''
+	rules=$(for f in AGENTS.md CLAUDE.md; do
+		! at ./ "$f" || noted 'Merged by'
+		! at "$base_oid:" "$f" || noted 'Merged by'
+	done)
+	merge_rules_valid <<<"$rules"
+)
 for key in Project Check 'Merged by'; do
 	state=ok
 	case $(get "$key") in '' | 'outside if /path/to/fleet-marker') state=missing ;; esac
+	case $key in
+	Check) checks_exist || state=missing ;;
+	'Merged by') merge_notes_valid || state=missing ;;
+	esac
 	case $key in
 	Project) goal='Identify the project on each PR.' proof='Project matches the project ID.' ;;
 	Check) goal='Give every role a check command.' proof='Check names a command that runs in the project.' ;;
