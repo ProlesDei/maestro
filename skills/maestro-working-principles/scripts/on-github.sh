@@ -7,7 +7,7 @@
 # settings remote or cannot be verified. Stop and fix GH_REPO.
 set -u
 name=${1:-maestro}
-refuse_repo() { echo "$name: refused: $1. Unset or fix GH_REPO before retrying." >&2; exit 10; }
+refuse_repo() { echo "$name: refused: $1.${GH_REPO+ Unset or fix GH_REPO before retrying.}" >&2; exit 10; }
 no() {
 	[[ -z ${GH_REPO+x} ]] || refuse_repo "cannot verify GH_REPO ($1)"
 	echo "$name: not on GitHub: $1; do this step by hand" >&2
@@ -27,12 +27,14 @@ unverified() {
 	exit 0
 }
 url=$(git remote get-url "$base_remote" 2>/dev/null) || unverified
+if [[ $url == file://* || ${url%%:*} == */* || -d $url ]]; then
+	[[ ${url#file://} != *@*:* ]] || refuse_repo "$base_remote is a local path with SSH syntax"
+	unverified
+fi
 case $url in
-file://*) unverified ;;
 *://*) host=${url#*://} path=${host#*/} host=${host%%/*} host=${host##*@} host=${host%%:*} ssh=
 	case $url in ssh://* | git+ssh://* | ssh+git://*) ssh=1 ;; esac ;;
-*:*) path=${url#*:} host=${url%%:*} host=${host##*@} ssh=1
-	case $host in */*) unverified ;; esac ;;
+*:*) path=${url#*:} host=${url%%:*} host=${host##*@} ssh=1 ;;
 *) unverified ;;
 esac
 if [ -n "$ssh" ] && real=$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}') && [ -n "$real" ]; then
