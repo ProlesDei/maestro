@@ -115,6 +115,8 @@ machine_entries() {
 	[[ -f $file ]] && {
 		while IFS= read -r entry || [[ -n $entry ]]; do
 			entry=${entry%$'\r'}
+			entry=${entry#"${entry%%[![:blank:]]*}"}
+			entry=${entry%"${entry##*[![:blank:]]}"}
 			[[ -z $entry ]] || prod+=("$entry")
 		done <"$file"
 	} || { say refused; exit 1; }

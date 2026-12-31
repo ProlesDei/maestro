@@ -43,6 +43,7 @@ export REAL_GIT
 REAL_GIT="$(command -v git)"
 cat >"$tmp/bin/git" <<'GIT'
 #!/usr/bin/env bash
+if [[ $1 == ls-remote && $2 == --symref && -n ${NO_DEFAULT-} ]]; then exit 1; fi
 if [[ $1 == ls-remote && ${*: -1} == refs/heads/dev && -n ${STALE-} ]]; then
 	printf '%s\t%s\n' "$STALE" "${*: -1}"
 	exit 0
@@ -122,30 +123,58 @@ if grep -Fq "$APP_DATA" "$tmp/err"; then exit 1; fi
 grep -qx 'sandbox: refused' "$tmp/err"
 echo 'ok: shared production entries block the command without exposing values'
 
+printf ' \t \r\n \t%s\t \r\n%s ' "$tmp/data dir" "$tmp/data" >"$tmp/.config/maestro/production-data"
+expect 1 bash "$wp/sandbox-guard.sh" -- touch "$tmp/ran"
+APP_DATA="$tmp/data dir" expect 1 bash "$wp/sandbox-guard.sh" -- touch "$tmp/ran"
+[[ ! -e $tmp/ran ]]
+echo 'ok: shared entries ignore surrounding spaces and tabs and keep internal spaces'
+
 rm -f "$tmp/called"
 ev=.git/maestro/evidence/pr-21
 mkdir -p "$ev"
 touch -t 200001010000 "$ev"
 prune=$skills/maestro-prune/scripts/prune-safe.sh
+git branch maestro/T-1 "$dev"
+git worktree add -q --detach "$tmp/qa-pr-21-run" "$dev"
+git worktree add -q --detach "$tmp/review-pr-21-run" "$dev"
+git worktree add -q -b maestro/T-2 "$tmp/unmerged" "$stable"
+git push -q origin maestro/T-2
+git_only() {
+	expect 0 bash "$prune" --dry-run
+	grep -Fxq "would_remove=branch maestro/T-1 $dev" "$tmp/out"
+	grep -Fxq "kept=$tmp/qa-pr-21-run pr-open-or-unknown" "$tmp/out"
+	grep -Fxq "kept=$tmp/review-pr-21-run pr-open-or-unknown" "$tmp/out"
+	grep -Fxq "kept=$tmp/unmerged unmerged" "$tmp/out"
+	grep -Fxq "kept=$tmp/work/.git/maestro/evidence unverified" "$tmp/out"
+	expect 0 bash "$prune"
+	grep -Fxq "removed=branch maestro/T-1 $dev" "$tmp/out"
+	[[ ! -e $tmp/called && -d $ev && -d $tmp/qa-pr-21-run && -d $tmp/review-pr-21-run && -d $tmp/unmerged ]]
+	git branch maestro/T-1 "$dev"
+}
+FORGE="gitlab.${tmp##*/}" MAESTRO_GH_MODE=auto git_only
+FORGE="gitlab.${tmp##*/}" NO_DEFAULT=1 expect 1 bash "$prune" --dry-run
+grep -Fq 'no trusted base branch' "$tmp/err"
+[[ ! -e $tmp/called ]]
+echo 'ok: GitLab prune removes merged branches and keeps PR worktrees and evidence without calling gh'
 for mirror in "$tmp/source" "file://$tmp/source"; do
 	git remote set-url origin "$mirror"
-	GH_REPO=team/unrelated expect 7 bash "$prune"
+	GH_REPO=team/unrelated git_only
 	GH_REPO=team/unrelated expect 7 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
 	[[ ! -e $tmp/called && -d $ev ]]
 done
 echo 'ok: local and file mirrors refuse GH_REPO before pruning or merging'
 
 git remote add upstream .
-expect 7 bash "$prune"
-[[ ! -e $tmp/called && -d $ev ]]
+git_only
 FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
 export FORGE GH_HOST="$FORGE" EXPECTED=origin
 GH_REPO=team/upstream expect 7 bash "$qa/merge-gate.sh" 21
 GH_REPO=team/upstream expect 7 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
-GH_REPO=team/upstream expect 7 bash "$prune"
+GH_REPO=team/upstream git_only
 [[ ! -e $tmp/called && -d $ev ]]
 expect 0 bash "$prune"
 [[ -e $tmp/called && -d $ev ]]
+grep -Fxq "removed=branch maestro/T-1 $dev" "$tmp/out"
 grep -q 'pr-OPEN' "$tmp/out"
 git remote remove origin
 EXPECTED=upstream GH_REPO=Team/Upstream expect 0 bash "$wp/pr.sh" view 21
