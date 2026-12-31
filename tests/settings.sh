@@ -226,6 +226,8 @@ land 'Rond cap: 3\nColour: red\n'
 pf "malformed settings flag a SETTINGS ERROR without stopping startup" "SETTINGS ERROR"
 pf "a typo on the base branch warns and stops no session" "warning: setting: origin/main's .maestro/project.conf: line 1: unknown key: Rond cap"
 pf "each error gets its own line" "warning: setting: origin/main's .maestro/project.conf: line 2: unknown key: Colour"
+land 'Base branch: bad..ref\n'
+pf "an invalid base flags a SETTINGS ERROR" "SETTINGS ERROR"
 land 'Settings format: 3\nColour: red\n'
 pf "a newer format warns to update Maestro" "update Maestro"
 
