@@ -14,8 +14,17 @@ if ! learn_default || ! valid_branch "$default"; then
 	default=$(gh api --method GET 'repos/{owner}/{repo}' 2>/dev/null | jq -r '.default_branch // empty')
 	valid_branch "$default" || default=''
 fi
-declared ./
-base=${base:-$default}
+base=''
+if [ -n "$default_oid" ] && git cat-file -e "$default_oid^{commit}" 2>/dev/null; then
+	declared "$default_oid:"
+	if [ -n "$broken" ] && [ -z "$base" ]; then default_oid=''; fi
+else
+	default_oid=''
+fi
+if [ -z "$base" ] || [ "$base" = "$default" ]; then
+	declared ./
+	base=${base:-$default}
+fi
 
 manager=npm
 if [ -f pnpm-lock.yaml ]; then manager=pnpm
@@ -79,8 +88,23 @@ for f in .github/workflows/*.yml .github/workflows/*.yaml; do
 	[ -f "$f" ] || continue
 	if awk '
 		{ sub(/#.*/, ""); gsub(/[\042\047]/, "") }
-		/^[^[:space:]]/ { events=sub(/^on[[:space:]]*:/,"") }
-		events && /(^|[[:space:],{[]+)pull_request([][[:space:],}:]|$)/ { found=1 }
+		!NF { next }
+		/^on[[:space:]]*:/ {
+			sub(/^on[[:space:]]*:[[:space:]]*/, "")
+			block = !NF
+			indent = 0
+			if (sub(/^[{[]/, "")) {
+				while (gsub(/\{[^{}]*\}|\[[^][]*\]/, "")) {}
+				if (/(^|,)[[:space:]]*pull_request[[:space:]]*[],:]/) found=1
+			} else if (/^pull_request[[:space:]]*$/) found=1
+			next
+		}
+		block {
+			column = match($0, /[^[:space:]]/)
+			if (column == 1 && !/^- /) block=0
+			if (!indent) indent=column
+			if (block && column == indent && /^[[:space:]]*(pull_request[[:space:]]*:|-[[:space:]]+pull_request[[:space:]]*$)/) found=1
+		}
 		END { exit !found }
 	' "$f"; then state=ok; break; fi
 done
@@ -141,9 +165,8 @@ report "$state" 'agent notes' 'Fill in project instructions' "Document $missing.
 
 compare_notes() {
 	local other f left right a b text
-	[ -n "$default" ] && [ -n "$base" ] || return 2
+	[ -n "$default_oid" ] && [ -n "$base" ] || return 2
 	[ "$default" != "$base" ] || return 0
-	[ -n "$default_oid" ] || return 2
 	other=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$base_remote" "refs/heads/$base" 2>/dev/null) || return 2
 	other=${other%%[[:space:]]*}
 	[ -n "$other" ] || return 2

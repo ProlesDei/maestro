@@ -15,6 +15,7 @@ case "$*" in
 'api --method GET repos/{owner}/{repo}/branches/'*)
 	case $(cat "$HOME/mode") in
 	denied) echo 'HTTP 403' >&2; exit 1 ;;
+	base) if [ "${4##*/}" = trunk ]; then echo '{"protected":true}'; else echo '{"protected":false}'; fi ;;
 	missing) echo '{"protected":false}' ;;
 	*) echo '{"protected":true}' ;;
 	esac ;;
@@ -131,6 +132,26 @@ printf 'on: push\n# pull_request:\n' >.github/workflows/check.yml
 run 1
 has 'missing: hosted CI'
 has 'ok: tests'
+cat >.github/workflows/check.yml <<'WORKFLOW'
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        type: string
+WORKFLOW
+run 1
+has 'missing: hosted CI'
+for events in ' {workflow_dispatch: {inputs: {pull_request: {type: string}}}}' '\n  push:\n    branches: [pull_request]' ' pull_request_target'; do
+	printf 'on:%b\n' "$events" >.github/workflows/check.yml
+	run 1
+	has 'missing: hosted CI'
+done
+for events in ' pull_request' '\n  - push\n  - pull_request' '\n  push:\n    branches: [trunk]\n  pull_request:' ' {push: {}, pull_request: {}}'; do
+	printf 'on:%b\n' "$events" >.github/workflows/check.yml
+	run 1
+	has 'ok: hosted CI'
+done
+echo 'ok: only direct workflow events count as PR triggers'
 printf 'on: [push, pull_request]\n' >.github/workflows/check.yml
 run 1
 has 'ok: hosted CI'
@@ -157,6 +178,33 @@ for item in 'project settings' 'hosted CI' tests staging 'protected team/base' '
 	has "ok: $item"
 done
 echo 'ok: detected commands, test files, CI, staging, notes and both branches'
+sed '/^Base branch:/d; /^Accepted gap:/d' "$conf" >"$s/local"
+mv "$s/local" "$conf"
+sed '/^Base branch:/d' AGENTS.md >"$s/local"
+mv "$s/local" AGENTS.md
+cp AGENTS.md "$s/source/"
+printf 'Base branch: team/base\n' >"$s/source/$conf"
+commit_source
+echo base >"$s/mode"
+run 1
+has 'ok: protected trunk'
+has 'missing: protected team/base'
+has 'missing: same notes on default and base'
+run 0 --template
+has 'Base branch: team/base'
+rm "$s/source/$conf"
+echo 'Base branch: team/base' >"$s/source/CLAUDE.md"
+git -C "$s/source" add -A
+git -C "$s/source" -c user.name=t -c user.email=t@t commit -qm 'name base in notes'
+run 1
+has 'unknown: same notes on default and base'
+git fetch -q origin
+run 1
+has 'missing: protected team/base'
+has 'missing: same notes on default and base'
+git -C "$s/source" branch -f team/base HEAD
+git fetch -q origin
+echo 'ok: the remote default alone can name the base for checks and templates'
 echo 'Accepted gap: protected trunk' >>"$conf"
 echo denied >"$s/mode"
 run 1
