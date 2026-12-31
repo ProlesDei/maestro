@@ -48,8 +48,12 @@ if [[ $rc == 0 ]]; then
 	warn_lines <<<"${found%"$base"}"
 	base=${base%% *}
 	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
+	rc=${PIPESTATUS[0]}
 else
 	warn_lines <<<"$found"
+fi
+if [[ $rc != 0 && ( -n $base || $found == *'setting: '* ) ]]; then
+	echo 'SETTINGS ERROR: fix .maestro/project.conf before QA or merge.'
 fi
 if [[ -n $base ]]; then
 	printf 'base=%s\n' "$base"

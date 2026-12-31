@@ -385,5 +385,9 @@ if [ "$mode" = uninstall ]; then
   echo "maestro: removed and staged; commit to finish"
 else
   echo "maestro: installed $count skills at $version and staged them"
-  echo "maestro: commit .maestro/, .claude/skills/ and .agents/skills/ to your default branch"
+  echo "maestro: commit .maestro/, .claude/skills/ and .agents/skills/ to your base branch"
+  echo "maestro: if it differs, also commit the Base branch: line to your default branch"
+  if git check-ignore -q -- .maestro/project.conf; then
+    echo "maestro: warning: Git ignores .maestro/project.conf. Use git add -f .maestro/project.conf to include it." >&2
+  fi
 fi

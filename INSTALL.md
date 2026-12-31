@@ -1,6 +1,6 @@
 # Install Maestro
 
-Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your default branch, or, if your repo can't take them, [install for yourself only](#install-for-yourself-only). Sessions run with full permissions, and QA merges to your default branch with your `gh` account.
+Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your base branch, or, if your repo can't take them, [install for yourself only](#install-for-yourself-only). Sessions run with full permissions, and QA merges to your base branch with your `gh` account.
 
 ```mermaid
 flowchart LR
@@ -79,7 +79,9 @@ The script places only `maestro-*` skills, their links and its own files in `.ma
 
 If it fails or you stop it (Ctrl-C) partway, it puts every file back as it was.
 
-Then add your agent notes ([Tell the agents about your project](#tell-the-agents-about-your-project)) and commit both to your default branch together. First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
+Then add your agent notes ([Tell the agents about your project](#tell-the-agents-about-your-project)) and commit them, the staged files and any `.maestro/project.conf` to your base branch. If it differs from the default branch, also commit the `Base branch:` line to the default branch in its agent notes or `.maestro/project.conf`. Maestro reads that line there to find the base. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
+
+First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
 
 ## Install for yourself only
 
