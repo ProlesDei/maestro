@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
-usage() { echo 'usage: onboard-check.sh [--template] (in a project checkout)' >&2; exit 2; }
-case $#:${1-} in 0: | 1:--template) ;; *) usage ;; esac
+usage() { echo 'usage: onboard-check.sh [--template [--owner-merges]] (in a project checkout)' >&2; exit 2; }
+case $#:${1-}:${2-} in 0:: | 1:--template: | 2:--template:--owner-merges) ;; *) usage ;; esac
 export GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 root=$(git rev-parse --show-toplevel 2>/dev/null) || usage
@@ -32,7 +32,7 @@ if [ -z "$broken" ] && { [ -z "$base" ] || [ "$base" = "$default" ]; }; then
 fi
 if [ -n "$broken" ]; then
 	base=''
-	if [ $# = 1 ]; then
+	if [ $# -gt 0 ]; then
 		echo "unknown: base branch (cannot read $broken)" >&2
 		exit 1
 	fi
@@ -53,9 +53,14 @@ command_for() {
 	fi
 }
 test_cmd=$(command_for test)
-if [ $# = 1 ]; then
+if [ $# -gt 0 ]; then
 	cat "$scripts/../references/project.conf" || exit 1
-	if [ "$base" = main ]; then base=development; fi
+	if [ "${2-}" = --owner-merges ]; then
+		echo 'Merged by: outside'
+	elif [ "$base" = main ]; then
+		base=development
+	fi
+	if [ "$base" != main ]; then echo 'Banned: PRs targeting main even if a ticket asks.'; fi
 	if [ -n "$base" ]; then
 		printf 'Base branch: %s\n' "$base" | LC_ALL=C sed -e "s/'/\\\\x27/g" -e 's/"/\\x22/g' -e 's/`/\\x60/g'
 	fi

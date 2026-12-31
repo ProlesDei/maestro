@@ -335,6 +335,20 @@ has 'ok: agent notes'
 echo 'ok: start instructions allow context before the colon'
 echo 'ok: onboarding and the sandbox guard reject bold labels and accept bullets'
 
+git branch -m main
+run 0 --template --owner-merges
+has 'Base branch: main'
+has 'Agent pushes to main'
+has 'merges into main'
+sed '/^Settings format:/d; /^Merged by:/d' "$conf" >>"$s/out"
+mv "$s/out" "$conf"
+git -c user.name=t -c user.email=t@t commit -qam 'leave merges to the owner'
+run 0
+has 'ok: base branch'
+has 'ok: Merged by'
+[ "$(bash "$wp/scripts/setting.sh" get 'Merged by')" = outside ] || fail 'QA can merge'
+echo 'ok: the owner template allows PRs into main and leaves merges to the owner'
+
 git init -q -b "team's-main" "$s/upstream"
 git -C "$s/upstream" config uploadpack.allowFilter true
 git -C "$s/upstream" -c user.name=t -c user.email=t@t commit -q --allow-empty -m initial
