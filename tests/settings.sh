@@ -422,8 +422,8 @@ land ''
 
 # post-release.sh
 pr() { # pr <name> <notes> <settings file> <URL asked for, or none> <stderr part>
-	rm -f "$s/w/AGENTS.md" "$FX/curl"
-	[ -z "$2" ] || echo "$2" >"$s/w/AGENTS.md"
+	rm -f "$FX/curl"
+	notes "$2"
 	land "$3"
 	(cd "$s/p" && set -euo pipefail && source "$qa/post-release.sh" && url=$(post_release_url) && post_release_report "$url") >"$s/out" 2>"$s/err"
 	if [ $? = 0 ] && if [ "$4" = none ]; then [ ! -e "$FX/curl" ]; else grep -q -- "-- $4\$" "$FX/curl"; fi && grep -qF -- "$5" "$s/err"; then ok "post-release: $1"; else bad "post-release: $1"; fi

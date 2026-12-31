@@ -27,7 +27,7 @@ post_release_url() (
 		trusted=${trusted%% *}
 		set=$(bash "$base_scripts/setting.sh" get --base "$trusted" 'Post-release check') || set=
 		for file in AGENTS.md CLAUDE.md; do
-			base_text "$trusted" "$file" || continue
+			at "$(tip_of "$trusted"):" "$file" || continue
 			url=$(first <<<"$text")
 			[[ -z $url ]] || break
 		done

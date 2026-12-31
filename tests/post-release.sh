@@ -43,3 +43,9 @@ status_code=503
 check 'Post-release check: fail (owner action required)'
 cmp "$tmp/expected" "$tmp/calls"
 echo 'ok: failing post-release check reports failure to the owner'
+
+mkdir ../.maestro
+echo 'Settings format: 1' > ../.maestro/project.conf
+echo 'Post-release check: https://uncommitted.invalid/' > ../AGENTS.md
+[[ $(post_release_url) == "$url" ]]
+echo 'ok: with a settings file, post-release ignores an uncommitted URL'
