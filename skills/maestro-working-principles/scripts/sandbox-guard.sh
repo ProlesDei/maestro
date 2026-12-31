@@ -118,7 +118,7 @@ norm() { # absolute path with ., .. and // dropped
 			'' | .) continue ;;
 			..) out=${out%/*}; continue ;;
 		esac
-		if [ -L "$out/$part" ]; then
+		if [ "$2" = physical ] && [ -L "$out/$part" ]; then
 			links=$((links + 1))
 			[ "$links" -le 40 ] || return 1
 			target=$(readlink "$out/$part" 2>/dev/null && printf .) || return 1
@@ -129,7 +129,7 @@ norm() { # absolute path with ., .. and // dropped
 			out=$out/$part
 		fi
 	done
-	printf '%s/\n' "$out"
+	paths+=("$out/")
 }
 
 file_uri() { case $1 in [Ff][Ii][Ll][Ee]:/*) return 0 ;; *) return 1 ;; esac; }
@@ -156,18 +156,29 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 	fi
 	case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
 	case $p in /*) ;; *) p=$PWD/$p ;; esac
-	norm "$p"
+	paths=()
+	norm "$p" lexical || return 1
+	norm "$p" physical || return 1
+	case $p/ in
+		*/../*) norm "${paths[0]}" physical ;;
+	esac
 }
 
 entry_path() { case $1 in /* | \~ | \~/*) return 0 ;; *) return 1 ;; esac; }
-value_path() { case $1 in /* | \~ | \~/* | .*) return 0 ;; *:*) file_uri "$1" ;; *) return 0 ;; esac; }
+value_path() { [[ ! $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]] || file_uri "$1"; }
 
 overlaps() { # one path equals the other or sits inside it
 	local a b
-	a=$(resolve "$1") || return 0
-	b=$(resolve "$2") || return 0
-	case $a in "$b"*) return 0 ;; esac
-	case $b in "$a"*) return 0 ;; esac
+	local -a paths values
+	resolve "$1" || return 0
+	values=("${paths[@]}")
+	resolve "$2" || return 0
+	for a in "${values[@]}"; do
+		for b in "${paths[@]}"; do
+			case $a in "$b"*) return 0 ;; esac
+			case $b in "$a"*) return 0 ;; esac
+		done
+	done
 	return 1
 }
 
