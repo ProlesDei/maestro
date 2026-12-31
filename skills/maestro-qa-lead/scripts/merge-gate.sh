@@ -56,12 +56,10 @@ target=$(jq -r 'select(.state == "OPEN" and .isCrossRepository == false) | .base
 me=$(maestro_api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
 comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
-incomplete=''
-trusted=$(resolve_base --merge "$target") || case $? in
-	2) die 2 "the agent notes' Base branch: line names no valid branch" ;;
-	3) incomplete=1 ;;
-	*) die 6 "no trusted base branch" ;;
-esac
+trusted=$(resolve_base --merge "$target") || {
+	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
+	die 6 "no trusted base branch"
+}
 read -r main oid _ <<<"$trusted"
 why=$(jq -r --arg main "$main" '[
 	if .state != "OPEN" then "state \(.state)" else empty end,
@@ -149,7 +147,6 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
 [[ $oid != - ]] || die 9 "couldn't read $main"
 check_gate_policy "$main" "$oid"
 check_setup "$main" "$oid" "$head"
-[[ -z $incomplete ]] || die 6 "no trusted base branch"
 cmd=(merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then
 	maestro_pr_command "${cmd[@]}"

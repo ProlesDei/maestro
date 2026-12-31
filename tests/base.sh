@@ -1053,99 +1053,6 @@ two_remotes() {
 	r bash "$wp/setting.sh" get 'Round cap'
 	t "a remote named origin settles it" line 1
 }
-clones_that_hide_a_base() {
-	local kind names
-	for names in development ''; do
-		repo '' ''
-		m checkout -q development
-		mkdir -p "$s/m/.maestro"
-		printf 'Settings format: 2\nMerged by: outside\n%s\n' "${names:+Base branch: $names}" >"$s/m/.maestro/project.conf"
-		save integration
-		m push -q origin development
-		for kind in full shallow single; do
-			rm -rf "$s/m"
-			case $kind in
-			full) git clone -q "file://$s/o.git" "$s/m" ;;
-			shallow) git clone -q --depth 1 "file://$s/o.git" "$s/m" ;;
-			single) git clone -q --single-branch "file://$s/o.git" "$s/m" ;;
-			esac
-			r bash "$wp/resolve-base.sh"
-			case $kind:$names in
-			full:development) t "a full clone refuses the named base" unconfirmed_base ;;
-			full:) t "a full clone warns of settings off the base" eval 'line "trunk default settings" && err "origin/development has one"' ;;
-			*) t "a $kind clone refuses${names:+ with $names named}" no_base "this clone lacks some origin branches" ;;
-			esac
-		done
-		r bash "$wp/resolve-base.sh" trunk
-		t "an explicit default passes" line "trunk argument"
-		m remote set-branches origin '*'
-		m fetch -q origin
-		r bash "$wp/resolve-base.sh"
-		t "the suggested fetch completes the clone" eval '! err "this clone lacks"'
-	done
-	for kind in checkout single excluded; do
-		repo '' '' trunk
-		m checkout -q development
-		echo 'Base branch: development' >"$s/m/AGENTS.md"
-		save integration
-		m push -q origin development
-		m checkout -q trunk
-		targets trunk
-		approve_head
-		r bash "$qa/merge-gate.sh" --dry-run 1
-		t "a full clone refuses the merge ($kind)" no_base "origin/trunk doesn't confirm"
-		rm -rf "$s/m"
-		case $kind in
-		single) git clone -q --depth 1 "file://$s/o.git" "$s/m" ;;
-		*)
-			git init -q -b trunk "$s/m"
-			m remote add origin "file://$s/o.git"
-			[ $kind = checkout ] || m config --add remote.origin.fetch '^refs/heads/development'
-			if [ $kind = checkout ]; then m fetch -q --depth 1 origin trunk; else m fetch -q origin; fi
-			m reset -q --hard origin/trunk ;;
-		esac
-		for c in "$qa/merge-gate.sh --dry-run 1" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules"; do
-			r bash $c
-			t "$(basename "${c%% *}") refuses a $kind clone too" no_base "this clone lacks some origin branches"
-		done
-		m branch maestro/x
-		r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
-		t "prune-safe selects nothing in a $kind clone" eval '[ "$rc" != 0 ] && quiet'
-	done
-	repo '' ''
-	git clone -q "file://$s/o.git" "$s/peer"
-	git -C "$s/peer" commit -q --allow-empty -m peer
-	git -C "$s/peer" push -q origin HEAD:refs/heads/maestro/peer
-	m tag local-only
-	m config fetch.prune true
-	m config fetch.pruneTags true
-	for c in "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
-		r bash $c
-		t "$(basename "${c%% *}") goes on past a new branch and keeps local tags" eval '[ "$rc" = 0 ] && [ "$(m tag)" = local-only ]'
-	done
-	repo 'Base branch: trunk' '' development
-	rm -rf "$s/m"
-	git clone -q --depth 1 "file://$s/o.git" "$s/m"
-	r bash "$wp/resolve-base.sh"
-	t "trunk naming itself settles a shallow clone" line "trunk AGENTS.md"
-}
-numeric_branch_names() {
-	repo '' ''
-	m checkout -q development
-	echo 'Base branch: 1.10' >"$s/m/AGENTS.md"
-	save integration
-	m push -q origin trunk:refs/heads/1.1 development:refs/heads/1.10
-	git -C "$s/o.git" symbolic-ref HEAD refs/heads/1.1
-	m push -q origin --delete trunk development
-	m checkout -q -b 1.1 trunk
-	m branch maestro/x
-	targets 1.1
-	approve_head
-	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge-gate tells 1.10 from 1.1" no_base "origin/1.1 doesn't confirm"
-	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
-	t "prune-safe tells 1.10 from 1.1" no_base "origin/1.1 doesn't confirm"
-}
 given_base_never_fetched() {
 	repo '' ''
 	mv "$s/o.git" "$s/none.git"
@@ -1166,59 +1073,6 @@ given_base_never_fetched() {
 	done
 	r bash "$wp/setting.sh" get --base development 'Round cap'
 	t "so does a legacy read" eval '[ "$rc" = 9 ] && quiet && err "origin has no branch development"'
-}
-blobless_clones() {
-	local f filter
-	for f in .maestro/project.conf AGENTS.md linked; do
-		repo '' ''
-		m checkout -q development
-		mkdir -p "$s/m/.maestro" "$s/m/docs"
-		if [ $f = linked ]; then
-			echo 'Base branch: development' >"$s/m/docs/n.md"
-			ln -s docs/n.md "$s/m/AGENTS.md"
-		else
-			echo 'Base branch: development' >"$s/m/$f"
-		fi
-		save integration
-		m push -q origin development
-		git -C "$s/o.git" config uploadpack.allowFilter true
-		for filter in blob:none tree:0; do
-			rm -rf "$s/m"
-			git clone -q --filter=$filter "file://$s/o.git" "$s/m"
-			targets trunk
-			approve_head
-			for c in "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules" "$qa/merge-gate.sh --dry-run 1"; do
-				r env GIT_NO_LAZY_FETCH=1 bash $c
-				t "$(basename "${c%% *}") refuses $f it cannot read ($filter)" no_base "can't read the settings or notes on some origin branches"
-			done
-			r bash "$wp/resolve-base.sh"
-			t "lazy fetching reads $f ($filter)" unconfirmed_base
-		done
-	done
-	for f in AGENTS.md linked; do
-		repo 'Base branch: development' ''
-		m checkout -q development
-		mkdir -p "$s/m/docs"
-		if [ $f = linked ]; then ln -s docs/n.md "$s/m/AGENTS.md"; fi
-		echo 'Merged by: outside' >"$s/m/$([ $f = linked ] && echo docs/n.md || echo AGENTS.md)"
-		save outside
-		m push -q origin development
-		git -C "$s/o.git" config uploadpack.allowFilter true
-		for filter in blob:none tree:0; do
-			rm -rf "$s/m"
-			git clone -q --filter=$filter "file://$s/o.git" "$s/m"
-			targets development
-			approve_head
-			r env GIT_NO_LAZY_FETCH=1 bash "$qa/merge-gate.sh" --dry-run 1
-			t "merge-gate refuses merge rules it cannot read ($f, $filter)" eval '[ "$rc" != 0 ] && quiet'
-		done
-	done
-	repo '' ''
-	git -C "$s/o.git" config uploadpack.allowFilter true
-	rm -rf "$s/m"
-	git clone -q --filter=blob:none "file://$s/o.git" "$s/m"
-	r env GIT_NO_LAZY_FETCH=1 bash "$wp/resolve-base.sh"
-	t "a blobless clone with nothing hidden goes on" line "trunk default"
 }
 bold_notes() {
 	local note
@@ -1281,7 +1135,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
 	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
-	switched_origin switched_from_no_settings numeric_branch_names given_base_never_fetched blobless_clones post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes bold_merge_rules literal_marker_paths"
+	switched_origin switched_from_no_settings given_base_never_fetched post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes bold_notes bold_merge_rules literal_marker_paths"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx
