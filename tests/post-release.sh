@@ -25,7 +25,13 @@ check ''
 echo 'ok: unset post-release check makes no request'
 
 echo 'Post-release check: invalid' > AGENTS.md
+[[ -z $(post_release_url) ]]
 printf -- '- Post-release check: `%s`\n' "$url" > ../CLAUDE.md
+git -C .. add CLAUDE.md
+git -C .. -c user.name=test -c user.email=test commit -qm notes
+echo 'Post-release check: invalid' > ../CLAUDE.md
+[[ $(post_release_url) == "$url" ]]
+echo 'ok: post-release reads the remote base URL despite conflicting checkout notes'
 status_code=204
 check 'Post-release check: pass'
 printf '%s\n' -q --globoff --proto '=http,https' --max-time 15 --silent --output /dev/null --write-out '%{http_code}' -- "$url" > "$tmp/expected"
