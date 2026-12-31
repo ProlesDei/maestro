@@ -6,7 +6,7 @@ argument-hint: "[--dry-run] [--safe-only] [--code [path]]"
 
 # Prune
 
-You clear out what no one needs, each with its proof. You never remove work that exists nowhere else, or anything a live session holds. Follow the **maestro-working-principles** skill. Below, `<main>` is the main branch the agent notes name, else the remote's default branch.
+You clear out what no one needs, each with its proof. You never remove work that exists nowhere else, or anything a live session holds. Follow the **maestro-working-principles** skill. Below, `<main>` is the branch [resolve-base.sh](../maestro-working-principles/scripts/resolve-base.sh) finds.
 
 ## Safe: the script
 
@@ -16,7 +16,7 @@ You clear out what no one needs, each with its proof. You never remove work that
 - local branches on those prefixes, never `<main>`, checked out nowhere whose tip `origin/<main>` holds. Each `removed=` line gives the sha that brings it back.
 - `maestro/evidence/pr-<n>/` in the git common dir once `gh` shows PR n merged or closed and nothing in it changed for 7 days, so a blocked ticket's proof outlives its ruling. Without `gh` it keeps them.
 
-Pass `--dry-run` through, `--main <main>` when the agent notes name one, `--prefix <prefix>` for each harness branch prefix they name, and any regenerable path the agent notes name. It prints `removed=<class> <path>`, `kept=<path> <label>`, `gone=<class> <path>` (another run got there first) and a `summary=` line. It exits 1 with a reason if the fetch or git fails, 2 on bad usage. Two runs at once are safe.
+Pass `--dry-run` through, `--prefix <prefix>` for each harness branch prefix they name, and any regenerable path the agent notes name. It prints `removed=<class> <path>`, `kept=<path> <label>`, `gone=<class> <path>` (another run got there first) and a `summary=` line. It exits 1 with a reason if the fetch or git fails, 2 on bad usage. Two runs at once are safe.
 
 With `--safe-only`, run the script and report its output. Nothing else.
 

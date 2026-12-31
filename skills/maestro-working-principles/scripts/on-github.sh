@@ -17,13 +17,17 @@ scripts=${BASH_SOURCE[0]%/*}
 [[ $scripts != "${BASH_SOURCE[0]}" ]] || scripts=.
 "$BASH" "$scripts/workflow.sh" github || exit
 command -v gh >/dev/null 2>&1 || no "gh isn't installed"
-[ -z "${GH_REPO-}" ] || exit 0
-url=$(git remote get-url origin 2>/dev/null) || exit 0
+base_remote=
+source "$scripts/resolve-base.sh"
+url=$(git remote get-url "$base_remote" 2>/dev/null) || {
+	[ -z "$(git remote 2>/dev/null)" ] || no "no $base_remote remote"
+	exit 0
+}
 case $url in
 file://*) exit 0 ;;
-*://*) host=${url#*://} host=${host%%/*} host=${host##*@} host=${host%%:*} ssh=
+*://*) host=${url#*://} path=${host#*/} host=${host%%/*} host=${host##*@} host=${host%%:*} ssh=
 	case $url in ssh://* | git+ssh://* | ssh+git://*) ssh=1 ;; esac ;;
-*:*) host=${url%%:*} host=${host##*@} ssh=1
+*:*) path=${url#*:} host=${url%%:*} host=${host##*@} ssh=1
 	case $host in */*) exit 0 ;; esac ;;
 *) exit 0 ;;
 esac
@@ -31,7 +35,19 @@ if [ -n "$ssh" ] && real=$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" {p
 	host=$real
 fi
 host=$(lower "$host")
-case $host in github.com | *.github.com | *.ghe.com) exit 0 ;; esac
-[ "$host" != "$(lower "${GH_HOST-}")" ] || exit 0
-GH_PROMPT_DISABLED=1 gh auth token --hostname "$host" >/dev/null 2>&1 && exit 0
-no "origin is on $host, and gh has no login there"
+case $host in
+ssh.github.com) host=github.com ;;
+github.com | *.github.com | *.ghe.com) ;;
+*) [ "$host" = "$(lower "${GH_HOST-}")" ] ||
+	GH_PROMPT_DISABLED=1 gh auth token --hostname "$host" >/dev/null 2>&1 ||
+	no "$base_remote is on $host, and gh has no login there" ;;
+esac
+path=${path%/}
+path=${path%.git}
+[[ $path =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || no "cannot identify $base_remote's repository"
+if [[ -n ${GH_REPO-} ]]; then
+	target=$GH_REPO
+	[[ $target == */*/* ]] || target=${GH_HOST:-github.com}/$target
+	[[ $(lower "$target") == "$(lower "$host/$path")" ]] || no "GH_REPO differs from $base_remote"
+fi
+if [[ ${2-} == --repo ]]; then printf '%s/%s\n' "$host" "$path"; fi

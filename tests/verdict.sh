@@ -246,7 +246,7 @@ k="Kickback: 1 blockers at $H2"
 pr "$H" && say OWNER x "$k" && say OWNER x "$capnote" && say OWNER x "$rr" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ] && grep -qx "merge-gate: open follow-ups from Escalation: review at $H: round cap:" "$s/err" &&
 	grep -qx "  - F4 \[blocker\] api/save.ts:41 (criterion 2): drops the key. Invariant: every retry sends the key. Sweep: api/" "$s/err" &&
-	[ "$(wc -l <"$s/err")" = 2 ]; then
+	[ "$(wc -l <"$s/err")" -eq 2 ]; then
 	ok "gate: --dry-run on a round-cap PR prints the standing blockers"
 else bad "gate: --dry-run prints follow-ups"; fi
 pr "$H" && say OWNER x "$k" && say OWNER x "Escalation: review at $H2: round cap" && say OWNER x "$rr" && say NONE bot "$pass"
