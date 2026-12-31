@@ -121,7 +121,7 @@ bases_agree() {
 		for f in "$conf" AGENTS.md CLAUDE.md; do
 			at "$tip:" "$f" || continue
 			if [ "$f" = "$conf" ]; then named=$(file_base 2>/dev/null) || named=''
-			else named=$(noted 'Base branch' | awk 'NR == 1 { print $3 }')
+			else named=$(noted 'Base branch' | awk '{ print $3 }' | sort -u)
 			fi
 			[ -z "$named" ] || [ "$named" = "$base" ] || return 1
 		done

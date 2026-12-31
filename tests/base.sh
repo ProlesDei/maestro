@@ -849,6 +849,30 @@ switched_origin() {
 	r bash "$qa/post-release.sh"
 	t "post-release asks the new origin's URL" eval 'grep -q "https://alpha.invalid/\$" "$FX/curl" && ! grep -q beta "$FX/curl"'
 }
+post_release_stays_pinned() {
+	local pin asks='source "$1" && url=$(post_release_url "$2") && post_release_report "$url"'
+	repo 'Base branch: development' '' trunk
+	m checkout -q development
+	echo 'Post-release check: https://old.invalid/' >"$s/m/AGENTS.md"
+	save old
+	m push -q origin development
+	pin=$(m rev-parse HEAD)
+	mkdir -p "$s/m/.maestro"
+	echo 'Post-release check: https://settings.invalid/' >"$s/m/.maestro/project.conf"
+	echo 'Post-release check: https://new.invalid/' >"$s/m/AGENTS.md"
+	save new
+	m push -q origin development
+	m checkout -q trunk
+	r bash -c "$asks" _ "$qa/post-release.sh" "development $pin settings"
+	t "the pinned commit names the URL" eval 'grep -q "https://old.invalid/\$" "$FX/curl" && [ "$(wc -l <"$FX/curl")" = 1 ]'
+	rm -f "$FX/curl"
+	r bash -c "$asks" _ "$qa/post-release.sh" "development $(m rev-parse development) settings"
+	t "the pinned commit's settings name the URL" grep -q 'https://settings.invalid/$' "$FX/curl"
+	rm -f "$FX/curl"
+	git -C "$s/o.git" update-ref -d refs/heads/development
+	r bash "$qa/post-release.sh"
+	t "a failed fetch asks no stale URL" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ] && err "can'\''t fetch origin/development"'
+}
 prune_checks_its_base() {
 	repo 'Base branch: development' '' trunk
 	m branch maestro/x trunk
@@ -943,6 +967,48 @@ clones_that_hide_a_base() {
 		r bash "$wp/resolve-base.sh"
 		t "the suggested fetch completes the clone" eval '! err "this clone lacks"'
 	done
+	for kind in checkout single excluded; do
+		repo '' '' trunk
+		m checkout -q development
+		echo 'Base branch: development' >"$s/m/AGENTS.md"
+		save integration
+		m push -q origin development
+		m checkout -q trunk
+		targets trunk
+		approve_head
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "a full clone refuses the merge ($kind)" no_base "origin/trunk doesn't confirm"
+		rm -rf "$s/m"
+		case $kind in
+		single) git clone -q --depth 1 "file://$s/o.git" "$s/m" ;;
+		*)
+			git init -q -b trunk "$s/m"
+			m remote add origin "file://$s/o.git"
+			[ $kind = checkout ] || m config --add remote.origin.fetch '^refs/heads/development'
+			if [ $kind = checkout ]; then m fetch -q --depth 1 origin trunk; else m fetch -q origin; fi
+			m reset -q --hard origin/trunk ;;
+		esac
+		for c in "$qa/merge-gate.sh --dry-run 1" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules"; do
+			r bash $c
+			t "$(basename "${c%% *}") refuses a $kind clone too" no_base "this clone lacks some origin branches"
+		done
+		m branch maestro/x
+		r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
+		t "prune-safe selects nothing in a $kind clone" eval '[ "$rc" != 0 ] && quiet'
+	done
+	repo '' ''
+	git clone -q "file://$s/o.git" "$s/peer"
+	git -C "$s/peer" commit -q --allow-empty -m peer
+	git -C "$s/peer" push -q origin HEAD:refs/heads/maestro/peer
+	r bash "$wp/resolve-base.sh"
+	t "a full clone fetches a new branch and goes on" eval 'line "trunk default" && [ ! -s "$s/err" ]'
+	git -C "$s/peer" checkout -q development
+	echo 'Base branch: development' >"$s/peer/AGENTS.md"
+	git -C "$s/peer" add AGENTS.md
+	git -C "$s/peer" commit -qm integration
+	git -C "$s/peer" push -q origin development
+	r bash "$wp/resolve-base.sh"
+	t "a full clone sees a base named since its last fetch" unconfirmed_base
 	repo 'Base branch: trunk' '' development
 	rm -rf "$s/m"
 	git clone -q --depth 1 "file://$s/o.git" "$s/m"
@@ -951,7 +1017,7 @@ clones_that_hide_a_base() {
 }
 bold_notes() {
 	local note
-	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development'; do
+	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development' '__Base branch: development__' '_Base branch: development_' '**Base branch:** __development__'; do
 		repo "$note" ''
 		r bash "$wp/resolve-base.sh"
 		t "trunk's $note names the base" line "development AGENTS.md"
@@ -988,7 +1054,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
 	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
-	switched_origin prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes"
+	switched_origin post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

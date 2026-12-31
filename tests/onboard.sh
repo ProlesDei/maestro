@@ -597,9 +597,26 @@ printf 'Base branch: staging\n' >CLAUDE.md
 publish develop
 run 1
 has 'missing: base branch'
+git rm -q --cached CLAUDE.md
+rm CLAUDE.md
+printf 'Base branch: develop\nBase branch: staging\n' >AGENTS.md
+rm "$conf"
+publish main
+publish develop
+rc=0
+bash "$wp/scripts/resolve-base.sh" --merge >/dev/null 2>&1 || rc=$?
+[ "$rc" = 9 ] || fail 'merge accepted two bases in one file'
+run 1
+has 'missing: base branch'
+printf "$settings" develop >"$conf"
+printf 'Base branch: develop\nBase branch: develop\n' >AGENTS.md
+publish develop
+publish main
+run 0
+has 'ok: base branch'
 echo 'ok: published settings and notes that name another base block onboarding'
 
-git checkout -q main
+git checkout -qB main
 mkdir -p .maestro
 printf "$settings" later >"$conf"
 rm AGENTS.md

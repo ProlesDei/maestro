@@ -15,7 +15,6 @@ post_release_url() (
 			return 0
 		fi
 	fi
-	mainwt=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 	first() {
 		awk '/^[[:space:]]*[-*]?[[:space:]]*Post-release check:/ {
 			sub(/^[[:space:]]*[-*]?[[:space:]]*Post-release check:[[:space:]]*/, "")
@@ -24,26 +23,24 @@ post_release_url() (
 			if (length && !n++) print
 		}'
 	}
-	if [[ $trusted == *' settings' ]]; then
-		trusted=${trusted%% *}
-		set=$(bash "$base_scripts/setting.sh" get --base "$trusted" 'Post-release check') || set=
-		for file in AGENTS.md CLAUDE.md; do
-			at "$(tip_of "$trusted"):" "$file" || continue
-			url=$(first <<<"$text")
-			[[ -z $url ]] || break
-		done
-	else
-		read -r branch tip _ <<<"$trusted"
-		if [[ ! $tip =~ ^[0-9a-f]{40}$ ]]; then
-			(fetch_tip "$branch") || return 0
-			tip=$(tip_of "$branch") || return 0
-		fi
-		for file in AGENTS.md CLAUDE.md; do
-			at "$tip:" "$file" || continue
-			url=$(first <<<"$text")
-			[[ -z $url ]] || break
-		done
+	read -r branch tip _ <<<"$trusted"
+	if [[ ! $tip =~ ^[0-9a-f]{40}$ ]]; then
+		(fetch_tip "$branch") || return 0
+		tip=$(tip_of "$branch") || return 0
 	fi
+	if [[ $trusted == *' settings' ]]; then
+		if has "$tip"; then
+			set=$(bash "$base_scripts/setting.sh" get --commit "$tip" 'Post-release check') || set=
+		else
+			set=$(bash "$base_scripts/setting.sh" get --base "$branch" 'Post-release check') &&
+				[[ $(tip_of "$branch") == "$tip" ]] || set=
+		fi
+	fi
+	for file in AGENTS.md CLAUDE.md; do
+		at "$tip:" "$file" || continue
+		url=$(first <<<"$text")
+		[[ -z $url ]] || break
+	done
 	[[ -z $set || -z $url || $set == "$url" ]] ||
 		echo "post-release: using .maestro/project.conf's Post-release check; ${file##*/} has another" >&2
 	url=${set:-$url}

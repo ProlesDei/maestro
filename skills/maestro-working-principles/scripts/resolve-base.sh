@@ -101,12 +101,22 @@ noted() {
 		sub(/^[ \t]*[-*]?[ \t]*/, "")
 		if (key == "Parallel QA" || key == "Merged by") sub(/^\140/, "")
 		if (key != "Sandbox env" && key != "Production data") {
-			sub(/^[*_]+/, "")
+			n = 0
+			while (match($0, /^[*_]/)) {
+				if (substr($0, 1, 1) == "_") n++
+				$0 = substr($0, 2)
+			}
 			if (index($0, key) == 1) {
 				v = substr($0, length(key) + 1)
+				if (v !~ /^[*]*:([^_]|$)/) n = 0
 				if (sub(/^[*_]*:([*_]*[ \t]|[*]*)/, "", v)) {
-					sub(/[*]+[ \t\r]*$/, "", v)
-					sub(/^[ \t]*[*]+/, "", v)
+					sub(/^[ \t]*[*]*/, "", v)
+					sub(/[*]*[ \t\r]*$/, "", v)
+					while (n-- > 0) sub(/_$/, "", v)
+					sub(/^[*]+/, "", v)
+					sub(/[*]+$/, "", v)
+					if (v ~ /^__.+__$/) v = substr(v, 3, length(v) - 4)
+					else if (v ~ /^_.+_$/) v = substr(v, 2, length(v) - 2)
 					$0 = key ":" v
 				}
 			}
@@ -291,12 +301,13 @@ base_decode='
 
 branch_tips() (
 	set -o pipefail
-	if fetches_all; then
+	if [ "${1-}" = --fetched ]; then
 		git for-each-ref --format='%(objectname) %(refname:strip=3) %(symref)' "refs/remotes/$base_remote"
 	else
+		case ${allowed-} in '') ;; any) unset GIT_ALLOW_PROTOCOL ;; *) export GIT_ALLOW_PROTOCOL="$allowed" ;; esac
 		GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null |
 			awk '{ sub(/^refs\/heads\//, "", $2); print $1, $2 }'
-	fi | awk -v skip="$default_oid" 'NF == 2 && $1 != skip {print $1, $2}'
+	fi | awk -v skip="$default_oid" -v name="$default" 'NF == 2 && $1 != skip && $2 != name {print $1, $2}'
 )
 
 declaration_tips() (
@@ -312,13 +323,22 @@ declaration_tips() (
 		awk '$2 == "blob" && $1 ~ /^[0-9a-f]+$/ && !seen[$1]++ {print $1}' |
 		git cat-file --batch |
 		LC_ALL=C awk "$base_decode"'
+			function named(branch) {
+				if (branch in tip) {
+					print tip[branch], branch
+					delete tip[branch]
+				}
+			}
 			NR == FNR { tip[$2] = $1; next }
 			{ gsub(/[\140\r*]/, "") }
 			sub(/^[ \t]*-?[ \t]*_*Base branch_*[ \t]*:(_+[ \t])?[ \t]*/, "") {
 				branch = decode_base($1)
-				if (branch in tip) {
-					print tip[branch], branch
-					delete tip[branch]
+				named(branch)
+				bare = branch
+				while (sub(/_$/, "", bare)) named(bare)
+				while (sub(/^_/, "", branch)) {
+					bare = branch
+					while (sub(/_$/, "", bare)) named(bare)
 				}
 			}' <(printf '%s\n' "$refs") -
 )
@@ -328,16 +348,25 @@ require_confirmation() {
 }
 
 check_fetched_bases() {
-	local oid branch base by broken text refs tips remote other=missing
+	local oid branch base by broken text refs tips remote other attempt
 	local fix="run git remote set-branches $base_remote '*' && git fetch $base_remote, or add 'Base branch: $default' to AGENTS.md on $base_remote/$default"
-	if refs=$(branch_tips); then
-		other=$(awk 'NF { print $1 }' <<<"$refs" | git cat-file --batch-check 2>/dev/null | awk '$2 == "missing"')
-	elif fetches_all; then
-		base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
-	fi
+	for attempt in 1 2 3; do
+		if refs=$(branch_tips); then
+			other=$(awk 'NF { print $1 }' <<<"$refs" | git cat-file --batch-check 2>/dev/null | awk '$2 == "missing"')
+		else
+			other=missing refs=$(branch_tips --fetched) ||
+				base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
+			break
+		fi
+		[ -n "$other" ] && [ "$attempt" != 3 ] && [ -z "${allowed+x}" ] && fetches_all &&
+			[ "$(git rev-parse --is-shallow-repository)" = false ] || break
+		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" >/dev/null 2>&1 </dev/null || :
+	done
 	if [ -n "$other" ]; then
-		has "$default_oid" || base_fail "this clone lacks some $base_remote branches, and one may name another base; $fix"
-		echo "base-branch: using $default; this clone lacks some $base_remote branches, and one may name another base; $fix" >&2
+		other="this clone lacks some $base_remote branches, and one may name another base; $fix"
+		[ "$pin" = --gate ] && has "$default_oid" || base_fail "$other"
+		echo "base-branch: $other" >&2
+		incomplete=1
 	fi
 	tips=$(declaration_tips "$refs") || base_fail "can't check fetched branches for a base; run git fetch --prune $base_remote and retry"
 	while read -r oid branch; do
@@ -417,7 +446,7 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
-	local merge_target=''
+	local merge_target='' incomplete=''
 	case ${1-} in
 	--settings) only=1 ;;
 	--merge) if [ "$#" = 1 ]; then pin=$1; else pin=--gate merge_target=$2; fi ;;
@@ -429,6 +458,7 @@ resolve_base() {
 	one_remote
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	if [ -n "$default_oid" ]; then
+		local allowed=${GIT_ALLOW_PROTOCOL-any}
 		local -x GIT_ALLOW_PROTOCOL=''
 	elif ! ask_default "${1-}"; then
 		if [[ ${2-} == --offline-if-absent ]] && ! in_use; then return 0; fi
@@ -436,7 +466,7 @@ resolve_base() {
 	else
 		see_default
 	fi
-	! settings_base || return 0
+	! settings_base || return $((incomplete ? 3 : 0))
 	if notes_base "$default_oid:"; then
 		[ -z "$only" ] || return 0
 		by=$mainwt/${by##*:}
