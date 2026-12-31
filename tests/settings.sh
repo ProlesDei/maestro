@@ -68,6 +68,8 @@ Production data = /srv/x|Production data
 Settings format: one|Round cap
 Settings fromat: 2|Round cap
 CASES
+file 'Settings format: 2\nCheck: make lint && make test\n'
+is "Check errors explain how to split commands" 9 '' "one Check line per command" -- check
 file 'Round cap: 3\nRound cap: 4\n'
 is "a single key set twice is an error" 9 '' "line 2: Round cap is already set on line 1" -- get 'Round cap'
 file 'Round cap: 3\nColour: red\n'
@@ -221,6 +223,7 @@ pf() { # pf <name> <want part>: exit 0 and the line
 pf "a good file warns of nothing" base=main
 if ! grep -q setting "$s/out"; then ok "preflight: no settings line for a good file"; else bad "preflight: no settings line for a good file"; fi
 land 'Rond cap: 3\nColour: red\n'
+pf "malformed settings flag a SETTINGS ERROR without stopping startup" "SETTINGS ERROR"
 pf "a typo on the base branch warns and stops no session" "warning: setting: origin/main's .maestro/project.conf: line 1: unknown key: Rond cap"
 pf "each error gets its own line" "warning: setting: origin/main's .maestro/project.conf: line 2: unknown key: Colour"
 land 'Settings format: 3\nColour: red\n'
@@ -385,7 +388,27 @@ qg "the notes' no beats the file's yes" 'Parallel QA: no' 'Parallel QA: yes\n' 3
 qg "the file's no beats the notes' yes" 'Parallel QA: yes' 'Parallel QA: no\n' 3 qa_start=wait "differ on Parallel QA"
 qg "both yes is parallel" 'Parallel QA: yes' 'Parallel QA: yes\n' 0 "the agent notes say" -
 qg "a typo waits, and never exits 1" 'Parallel QA: yes' 'Paralel QA: no\n' 3 qa_start=wait "unknown key: Paralel QA"
-qg "an unrelated typo leaves the notes' yes" 'Parallel QA: yes' 'Colour: red\n' 0 qa_start=parallel "unknown key: Colour"
+qg "an unrelated typo blocks parallel QA" 'Parallel QA: yes' 'Colour: red\n' 3 qa_start=wait "unknown key: Colour"
+(cd "$s/p" && bash "$qa/qa-gate.sh" 1 "$H" yes) >"$s/out" 2>"$s/err"
+if [ $? = 3 ] && grep -q '^qa_start=wait' "$s/out" && grep -q 'unknown key: Colour' "$s/err"; then
+	ok "qa-gate: malformed settings block the final round"
+else bad "qa-gate: malformed settings block the final round"; fi
+jq -n --arg h "$H" '["Review: GO at ", "QA: pass at "] | map({id: 1, author_association: "OWNER", user: {login: "me"}, body: (. + $h)})' >"$FX/comments.json"
+(cd "$s/p" && bash "$qa/qa-gate.sh" 1 "$H" no) >"$s/out" 2>"$s/err"
+if [ $? = 3 ] && grep -q '^qa_start=wait' "$s/out" && grep -q 'unknown key: Colour' "$s/err"; then
+	ok "qa-gate: malformed settings block a review GO"
+else bad "qa-gate: malformed settings block a review GO"; fi
+for policy in malformed outside notes; do
+	case $policy in
+	malformed) code=9 reason='unknown key: Colour' ;;
+	outside) land 'Settings format: 2\nMerged by: outside\n'; code=8 reason='Merged by: outside' ;;
+	notes) notes 'Merged by: outside'; land ''; code=8 reason='Merged by: outside' ;;
+	esac
+	is "merge-gate: refuses $policy on a dry run" "$code" '' "$reason" -- bash "$qa/merge-gate.sh" --dry-run 1
+	is "merge-gate: refuses $policy before merge" "$code" '' "$reason" -- bash "$qa/merge-gate.sh" 1
+	is "merge-reviewed: refuses $policy before merge" "$code" '' "$reason" -- bash "$qa/merge-reviewed.sh" 1 "$H" main "$(git rev-parse HEAD)"
+done
+echo '[]' >"$FX/comments.json"
 
 stale='Parallel QA: yes'
 qg "a stale checkout's yes never beats the base's no" 'Parallel QA: no' 'Round cap: 2\n' 3 qa_start=wait -
@@ -431,7 +454,7 @@ sg "the file's none alone runs" '' "$nones" 0 "sandbox: ok none"
 sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
 sg "a newer format refuses with 9" "$nones" 'Settings format: 3\n' 9 "sandbox: refused"
-sg "an unrelated typo still runs" "$nones" "Colour: red\n$nones" 0 "sandbox: ok none"
+sg "an unrelated typo blocks the command" "$nones" "Colour: red\n$nones" 9 "sandbox: refused"
 for half in 'Production data: none\n' 'Production data: /srv/decoy\n' 'Sandbox env: APP_DATA\nProduction data: none\n' ''; do
 	sg "a checkout can't supply the missing Production data (${half:-no notes})" "$half" 'Sandbox env: APP_DATA\n' 3 "sandbox: undeclared"
 done
