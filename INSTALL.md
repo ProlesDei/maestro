@@ -1,6 +1,6 @@
 # Install Maestro
 
-Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app and merges it. One script installs them into `.maestro/` and links them for both tools. You commit about 80 files to your base branch, or, if your repo can't take them, [install for yourself only](#install-for-yourself-only). Sessions run with full permissions, and QA merges to your base branch with your `gh` account.
+Maestro adds 18 `maestro-*` skills to your repo for Claude Code and Codex: a planner that turns a goal into tickets, engineers that take a ticket to a PR, a reviewer, and QA that tests the PR in your running app. One script installs them into `.maestro/` and links them for both tools. The install adds about 80 files to your repo. If your repo can't take them, [install for yourself only](#install-for-yourself-only). Sessions run with full permissions. By default, QA merges to your base branch with your `gh` account.
 
 ```mermaid
 flowchart LR
@@ -79,7 +79,10 @@ The script places only `maestro-*` skills, their links and its own files in `.ma
 
 If it fails or you stop it (Ctrl-C) partway, it puts every file back as it was.
 
-Then add your agent notes ([Tell the agents about your project](#tell-the-agents-about-your-project)) and commit them, the staged files and any `.maestro/project.conf` to your base branch. If it differs from the default branch, also commit the `Base branch:` line to the default branch in its agent notes or `.maestro/project.conf`. Maestro reads that line there to find the base. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
+In every repo where the owner merges, set `Merged by: outside` in `.maestro/project.conf`. Sessions must open PRs for the owner to merge instead of committing directly to the owner's branches. This includes both setup steps below.
+
+1. Add your [agent notes](#tell-the-agents-about-your-project), the staged files and any `.maestro/project.conf` to the base branch. If Git ignores your settings file, stage it with `git add -f .maestro/project.conf`.
+2. If the base differs from the default branch, also add the `Base branch:` line to the default branch's agent notes or `.maestro/project.conf`. Maestro reads that line there to find the base.
 
 First exclude `.maestro/`, `.claude/skills/maestro-*` and `.agents/skills/maestro-*` from formatters and pre-commit hooks: prettier and the like rewrite the skills' tables, and every later update then refuses. Each ticket runs in its own git worktree, which holds only committed files.
 
@@ -140,11 +143,13 @@ bash "$tools/scripts/onboard-check.sh" --template
 bash "$tools/scripts/onboard-check.sh"
 ```
 
-Review the [starter settings](skills/maestro-working-principles/references/project.conf) that `--template` prints. It adds the base branch and any check and test commands it finds in package scripts or a Makefile. The starter requires tests, bans paid APIs and bars agents from pushing, opening PRs or merging into `main`. Pick an integration branch if your default is `main`. Have the team save its choices in `.maestro/project.conf`. The default branch must name the base in its settings or agent notes. Put the rules on the base. Without a settings file, existing installs keep their defaults.
+Review the [starter settings](skills/maestro-working-principles/references/project.conf) that `--template` prints. It adds the base branch and any check and test commands it finds in package scripts or a Makefile. The starter requires tests, bans paid APIs and bars agents from pushing or merging into `main`. By default it also bans PRs into `main` and suggests `development` when the base is `main`.
 
-Copy the project ID, base and check command from `projects/<id>/PROJECT.md` into `Project`, `Base branch` and `Check` in `.maestro/project.conf`. Set `Merged by` to match who merges.
+If the owner merges, run `bash "$tools/scripts/onboard-check.sh" --template --owner-merges`. This sets `Merged by: outside` and keeps the detected base. When the base is `main`, it allows PRs into `main`.
 
-The [release example](skills/maestro-working-principles/references/release.conf) moves app checks to staging and leaves fleet merges to a batch verifier. Replace the fleet marker and staging URL, check the data settings and review each accepted gap before use.
+Save the settings in `.maestro/project.conf` on the base. Copy the project ID, base and check command from `projects/<id>/PROJECT.md` into `Project`, `Base branch` and `Check`. Use `Merged by: qa` only if QA should merge. Without a settings file, existing installs keep their defaults.
+
+The [release example](skills/maestro-working-principles/references/release.conf) moves app checks to staging and leaves fleet merges to a batch verifier. For another project, replace `Project: bltz` and the example's project-specific rules with your own. Replace the fleet marker and staging URL, check the data settings and review each accepted gap before use.
 
 The check reads local settings and notes so you can check edits before committing. Use lines headed `Board:`, `Start the app:`, `Sensitive paths:` and `Critical flows:` alongside the two data settings above. It looks for PR workflows or other CI config, a test command and file, and staging access details. It reads branch protection with GitHub GET requests and compares the notes at both remote tips. Fetch both branches first. Missing commits and denied reads count as `unknown`.
 
