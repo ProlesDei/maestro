@@ -170,6 +170,31 @@ for mirror in "$tmp/source" "file://$tmp/source"; do
 done
 echo 'ok: local and file mirrors refuse GH_REPO before pruning or merging'
 
+(
+	printf '#!/bin/sh\nexec git upload-pack "$HOME/source"\n' >"$tmp/bin/local-upload"
+	chmod +x "$tmp/bin/local-upload"
+	export GIT_ALLOW_PROTOCOL=file:ssh GIT_SSH_COMMAND=local-upload GIT_SSH_VARIANT=simple
+	path=mirror@github.com:team/unrelated.git
+	mkdir -p "${path%/*}"
+	ln -s "$tmp/source" "$path"
+	mirror_refused() {
+		GH_REPO=team/unrelated repo_conflict "$@"
+		expect 10 bash "$@"
+		[[ ! -s $tmp/out && ! -e $tmp/called ]]
+	}
+	for mirror in "$PWD/$path" "./$path" "file://$PWD/$path" "$path"; do
+		git remote set-url origin "$mirror"
+		mirror_refused "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+		mirror_refused "$qa/merge-gate.sh" 21
+		mirror_refused "$qa/qa-gate.sh" 21 "$stable" no
+		mirror_refused "$wp/pr.sh" merge 21 --merge
+		mirror_refused "$wp/on-github.sh" prune --repo --offline
+		git_only
+	done
+)
+git remote set-url origin "$tmp/source"
+echo 'ok: local paths containing SSH syntax stop PR commands before gh and keep evidence'
+
 git remote add upstream .
 git_only
 FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
