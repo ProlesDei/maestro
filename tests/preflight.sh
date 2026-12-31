@@ -124,6 +124,19 @@ status=0
 out=$(bash "$scripts/sync-main.sh" dev 2>&1) || status=$?
 [[ $status == 3 && $(git rev-parse HEAD) == "$before" ]]
 has 'main-only'
+git -C "$tmp/origin" update-ref refs/heads/dev "$(git rev-parse main)"
+git -C "$tmp/origin" config uploadpack.hideRefs refs/heads/dev
+run 0
+has "can't fetch origin/dev"
+lacks 'main-only'
+lacks 'sync-main.sh'
+git -C "$tmp/origin" config --unset uploadpack.hideRefs
+run 0
+has 'base=dev'
+lacks 'main-only'
+lacks 'sync-main.sh'
+[[ $(git rev-parse origin/dev) == "$(git rev-parse main)" ]]
+echo 'ok: preflight fetches the promoted base or warns and skips ancestry'
 git checkout -q clean
 git branch other "$(git commit-tree -m unrelated 'HEAD^{tree}')"
 git push -q origin other
