@@ -5,6 +5,17 @@
 # of failing midway. Exit 0 allows the step. Exit 7 means gh is missing
 # or the forge is unsupported. Exit 10 means GH_REPO conflicts with the
 # settings remote or cannot be verified. Stop and fix GH_REPO.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+	maestro_pin_github() {
+		local target
+		target=$(bash "${BASH_SOURCE[0]}" "$1" --repo "${2-}") || return
+		if [[ -n $target ]]; then
+			export GH_HOST=${target%%/*} GH_REPO=${target#*/}
+		fi
+	}
+	return 0
+fi
+
 set -u
 name=${1:-maestro}
 refuse_repo() { echo "$name: refused: $1.${GH_REPO+ Unset or fix GH_REPO before retrying.}" >&2; exit 10; }
@@ -18,12 +29,16 @@ lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 scripts=${BASH_SOURCE[0]%/*}
 [[ $scripts != "${BASH_SOURCE[0]}" ]] || scripts=.
 "$BASH" "$scripts/workflow.sh" github || exit
+[[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || refuse_repo "run inside a git worktree"
+if [[ $(git remote 2>/dev/null) == *$'\n'* ]] && ! git remote get-url origin >/dev/null 2>&1; then
+	refuse_repo "multiple remotes and no origin"
+fi
 command -v gh >/dev/null 2>&1 || no "gh isn't installed"
 base_remote=
 source "$scripts/resolve-base.sh"
 unverified() {
 	[[ -z ${GH_REPO+x} ]] || refuse_repo "cannot verify GH_REPO against $base_remote"
-	[[ $(git remote 2>/dev/null) != *$'\n'* ]] || no "cannot select a GitHub repository for $base_remote"
+	[[ $(git remote 2>/dev/null) != *$'\n'* ]] || refuse_repo "cannot select a GitHub repository for $base_remote"
 	exit 0
 }
 url=$(git remote get-url "$base_remote" 2>/dev/null) || unverified

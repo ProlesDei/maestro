@@ -3,15 +3,10 @@
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	set -euo pipefail
 fi
-if [[ ${BASH_SOURCE[0]} == "$0" || -n ${GH_REPO+x} ]] || command -v gh >/dev/null 2>&1; then
-	maestro_target=$(bash "$(dirname "${BASH_SOURCE[0]}")/on-github.sh" pr --repo) || exit
-	if [[ -n $maestro_target ]]; then
-		export GH_HOST=${maestro_target%%/*} GH_REPO=${maestro_target#*/}
-	fi
-	unset maestro_target
-else
-	bash "$(dirname "${BASH_SOURCE[0]}")/workflow.sh" github || exit
-fi
+maestro_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+source "$maestro_scripts/on-github.sh" || exit
+maestro_pin_github pr || exit
+unset maestro_checked_pr
 
 maestro_gh_mode=${MAESTRO_GH_MODE:-auto}
 case $maestro_gh_mode in
@@ -124,6 +119,30 @@ maestro_rest_merge() {
 maestro_pr() (
 	set -o pipefail
 	[[ $# -gt 0 ]] || { echo 'usage: pr.sh view|list|create|edit|diff|checks|merge ...' >&2; return 2; }
+	local arg url number repo
+	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
+	for arg in "$@"; do
+		if [[ $arg == --repo || $arg == --repo=* || $arg =~ ^-[a-zA-Z]*R ]]; then
+			echo 'pr.sh: repository overrides are not allowed' >&2
+			return 10
+		fi
+		if [[ $1 != create && $arg =~ ^[[:alpha:]]+:// ]]; then
+			url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
+			repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
+			number=${url##*/}
+			if [[ -z ${GH_REPO-} || $arg != "${2-}" || ! $number =~ ^[0-9]+$ || $url != "https://$repo/pull/$number" ]]; then
+				echo 'pr.sh: PR URL must match the settings remote' >&2
+				return 10
+			fi
+			set -- "$1" "$number" "${@:3}"
+		fi
+	done
+	if [[ $1 == merge ]]; then
+		[[ ${2-} =~ ^[0-9]+$ ]] || return 2
+		die() { echo "pr.sh: $2" >&2; exit "$1"; }
+		source "$maestro_scripts/../../maestro-qa-lead/scripts/merge-policy.sh" || return
+		check_pr_merge "$2" "$maestro_scripts" || return
+	fi
 	if [[ $maestro_gh_mode == graphql ]]; then
 		gh pr "$@"
 		return
@@ -135,7 +154,7 @@ maestro_pr() (
 	create | list) ;;
 	*)
 		[[ $# -gt 0 ]] || return 2
-		n=${1##*/}
+		n=$1
 		[[ $n =~ ^[0-9]+$ ]] || return 2
 		shift ;;
 	esac
