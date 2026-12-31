@@ -141,9 +141,13 @@ git update-ref refs/remotes/origin/dev HEAD
 git checkout -q ticket
 run 0
 has 'bad value for Round cap'
+has 'SETTINGS ERROR: fix .maestro/project.conf before QA or merge.'
+has "can't fetch origin/dev"
+lacks 'main-only'
 git -C "$tmp/origin" config --unset uploadpack.hideRefs
 run 0
 has 'base=dev'
+lacks 'SETTINGS ERROR'
 lacks 'main-only'
 lacks 'sync-main.sh'
 [[ $(git rev-parse origin/dev) == "$(git rev-parse main)" ]]

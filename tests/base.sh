@@ -274,6 +274,26 @@ unconfirmed_integration() {
 	r bash "$wp/setting.sh" rules
 	t "trunk's settings omit the base named on development" unconfirmed_base
 }
+escaped_declarations() {
+	local branch encoded
+	while read -r branch encoded; do
+		repo '' ''
+		m checkout -qb "$branch" trunk
+		mkdir "$s/m/.maestro"
+		printf 'Base branch: %s\n' "$encoded" >"$s/m/.maestro/project.conf"
+		save integration
+		m push -q origin "$branch"
+		m checkout -q trunk
+		r bash "$wp/resolve-base.sh"
+		t "resolver refuses $encoded" eval '[ "$rc" = 9 ] && quiet && err "Base branch: $branch"'
+		r bash "$wp/setting.sh" rules
+		t "rules refuse $encoded" eval '[ "$rc" = 9 ] && quiet && err "Base branch: $branch"'
+	done <<'BRANCHES'
+team's-base team\x27s-base
+team"s-base team\x22s-base
+team`s-base team\x60s-base
+BRANCHES
+}
 fetched_declarations() {
 	local alias
 	repo '' 'Base branch: development' trunk
@@ -339,6 +359,15 @@ repair_merge() {
 	approve_head
 	r bash "$qa/merge-gate.sh" --dry-run 1
 	t "merge dry run accepts the settings repair" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	m checkout -qb staging trunk
+	echo 'Base branch: staging' >"$s/m/AGENTS.md"
+	save staging
+	m push -q origin staging
+	m checkout -q trunk
+	r bash "$prep" 1 trunk
+	t "review accepts the development repair with staging present" eval '[ "$rc" = 0 ] && line stop=none'
+	r bash "$qa/merge-gate.sh" --dry-run 1
+	t "merge dry run accepts the development repair with staging present" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
 }
 branch_notes_scan() {
 	local i
@@ -777,7 +806,7 @@ one_place() {
 
 cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
-	unconfirmed_and_no_settings_on_trunk unconfirmed_integration fetched_declarations repair_merge branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
+	unconfirmed_and_no_settings_on_trunk unconfirmed_integration escaped_declarations fetched_declarations repair_merge branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
