@@ -8,7 +8,7 @@ tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
 export MAESTRO_GH_MODE=graphql
-unset GH_REPO GH_HOST XDG_CONFIG_HOME
+unset GH_REPO GH_HOST XDG_CONFIG_HOME TEST_OWNER
 cd "$tmp"
 expect() {
 	local want=$1 rc=0
@@ -53,7 +53,7 @@ if [[ $1 == fetch && -f $HOME/retries ]]; then
 	if ((n > 0)); then echo "$((n-1))" >"$HOME/retries"; exit 1; fi
 fi
 if [[ $1 == remote && $2 == get-url && -n ${FORGE-} ]]; then
-	printf 'https://%s/team/%s.git\n' "$FORGE" "$3"
+	printf 'https://%s/%s/%s.git\n' "$FORGE" "${TEST_OWNER:-team}" "$3"
 	exit 0
 fi
 exec "$REAL_GIT" "$@"
@@ -174,6 +174,17 @@ git remote add upstream .
 git_only
 FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
 export FORGE GH_HOST="$FORGE" EXPECTED=origin
+(
+	export TEST_OWNER=team/subgroup GH_REPO="$FORGE/team/subgroup/origin"
+	repo_conflict "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+	repo_conflict "$qa/merge-gate.sh" 21
+	repo_conflict "$qa/qa-gate.sh" 21 "$stable" no
+	repo_conflict "$wp/pr.sh" merge 21 --merge
+	repo_conflict -c 'source "$1"; maestro_pr merge 21 --merge' _ "$wp/pr.sh"
+)
+echo 'ok: both merge scripts, the QA gate and the PR helper refuse matching nested GH_REPO paths with exit 10'
+GH_REPO='' repo_conflict "$wp/pr.sh" merge 21 --merge
+GH_REPO="$FORGE/team/origin" GH_HOST='' repo_conflict "$wp/on-github.sh" test --repo --offline
 GH_REPO=team/upstream repo_conflict "$qa/merge-gate.sh" 21
 GH_REPO=team/upstream repo_conflict "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
 GH_REPO=team/upstream repo_conflict "$wp/on-github.sh" test
