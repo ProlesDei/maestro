@@ -42,7 +42,7 @@ poll() {
 		state=moved line=$now
 		return 0
 	fi
-	[ -n "${me-}" ] || { me=$(gh api user --jq .login 2>/dev/null) && [ -n "$me" ]; } || return 1
+	[ -n "${me-}" ] || { me=$(maestro_api user --jq .login 2>/dev/null) && [ -n "$me" ]; } || return 1
 	firsts=$(maestro_comments "$pr" 2>/dev/null | jq -r --arg me "$me" \
 		'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or .user.login == $me) | .body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`]+"; "")') ||
 		return 1
