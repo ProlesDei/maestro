@@ -492,6 +492,11 @@ git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/
 ln -s "$s/prod/live" "$s/alias"
 ln -s ../../alias "$s/sg/sub/chain"
 ln -s ../../prod/db "$s/sg/sub/link"
+ln -s "$s/sg/sub" "$s/prod/away"
+mkdir "$s/sg/sub/daily"
+ln -s "$s/prod/live" "$s/sg/sub/daily/db:latest"
+ln -s "$s/sg" "$s/sg/sub/daily/away"
+ln -s "$s/prod/live" "$s/sg/sub/db:latest"
 ln -s ../prod/future "$s/sg/future"
 ln -s loop "$s/sg/sub/loop"
 ln -s "$s/sg/sub" "$s/safe"
@@ -506,6 +511,11 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	"a symlink into production|$s/plink/x|zz9" "a path holding production|$s|zz9" "~ holding production|~|zz9" \
 	"a file symlink|$s/alias|zz9" "a relative symlink chain|chain|zz9" "a dangling file symlink|../future|zz9" \
 	"a directory symlink followed by ..|link/../live|zz9" "a symlink loop|./loop|zz9" \
+	"a path that enters production when .. collapses first|../../prod/away/../live|zz9" \
+	"a file URI that enters production when .. collapses first|file://$s/%70rod/away/%2e%2E/live|zz9" \
+	"a file URI inside production before following links|file://$s/%70rod/away/test|zz9" \
+	"a relative symlink with a colon|daily/db:latest|zz9" "a bare symlink with a colon|db:latest|zz9" \
+	"a file symlink after collapsing ..|daily/away/../db:latest|zz9" \
 	"a file URI through a symlink|file://$s/alias|zz9" "an encoded file URI|file://$s/%70rod/live|zz9" \
 	"a file URI with a host|FILE://localhost$s/pr%6Fd%2Flive?mode=ro#x|zz9" \
 	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
@@ -520,6 +530,10 @@ sgr APP_DATA="file://$s/safe/new%20file" DB_URL=zz9 bash "$sg" -- echo RAN
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 	ok "sandbox-guard: passes a file URI through a safe symlink"
 else bad "sandbox-guard: passes a file URI through a safe symlink"; fi
+sgr APP_DATA="daily/away/../test:db" DB_URL=zz9 bash "$sg" -- echo RAN
+if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
+	ok "sandbox-guard: passes .. and a colon when both paths are safe"
+else bad "sandbox-guard: passes .. and a colon when both paths are safe"; fi
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 1 ] && ! grep -q RAN "$s/out" && grep -qx 'sandbox: unset DB_URL' "$s/err" && last "sandbox: refused"; then
 	ok "sandbox-guard: refuses an unset var"
@@ -538,6 +552,12 @@ sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
 if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
 	ok "sandbox-guard: refuses a path declared through a file URI"
 else bad "sandbox-guard: refuses a path declared through a file URI"; fi
+printf 'Sandbox env: APP_DATA\nProduction data: file://%s/sg/sub/daily/away/../db:latest\n' "$s" >"$s/sg/AGENTS.md"
+save_lists
+sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+	ok "sandbox-guard: checks .. in a production file URI both ways"
+else bad "sandbox-guard: checks .. in a production file URI both ways"; fi
 rm "$s/sg/AGENTS.md"
 save_lists
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
