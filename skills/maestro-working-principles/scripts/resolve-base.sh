@@ -56,6 +56,7 @@ case $base_remote in
 esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
+dead_link() { [ -L "$1" ] && [ ! -e "$1" ]; }
 one_remote() { [ -z "$base_ambiguous" ] || base_fail 'multiple remotes and no origin; name the project remote origin'; }
 
 # at <"<commit>:" | "<folder>/"> <path>: text is the file's there, a link
@@ -67,6 +68,7 @@ at() {
 	case $1 in
 	: | /) return 1 ;;
 	*/)
+		[ "$2" != "$conf" ] || ! dead_link "$1$2" || return 2
 		[ -f "$1$2" ] || return 1
 		text=$(LC_ALL=C tr -d '\r' <"$1$2") || return 2
 		return 0 ;;
@@ -178,7 +180,7 @@ has() { [ -n "$1" ] && git rev-parse -q --verify "$1:$conf" >/dev/null 2>&1; }
 in_use() {
 	local tree
 	[ -n "$mainwt" ] || return 1
-	[ ! -f "$mainwt/$conf" ] || return 0
+	[ ! -f "$mainwt/$conf" ] && ! dead_link "$mainwt/$conf" || return 0
 	while IFS= read -r tree; do
 		[ -n "$tree" ] || continue
 		! git rev-parse -q --verify "$tree:${conf##*/}" >/dev/null 2>&1 || return 0
@@ -293,7 +295,7 @@ emit_base() {
 	elif [ -z "$only" ]; then
 		echo "$branch $source$suffix"
 	elif [ -n "$suffix" ]; then
-		[ "$branch" = "$default" ] || [ -z "$(tip_of "$branch")" ] || fetch_tip "$branch"
+		[ "$branch" = "$default" ] || { [ -z "$(tip_of "$branch")" ] && ! on_base "$branch"; } || fetch_tip "$branch"
 		echo "$branch $source"
 	fi
 }
@@ -428,6 +430,7 @@ settings_base() {
 	in_use || return 1
 	[ -n "$tip" ] || base_fail "no $base_remote/$default to read the base branch from"
 	declared "$tip:"
+	[ -z "$base" ] || [ "$broken" != "$conf" ] || at "$tip:" "$conf" || base='' by=''
 	trusted=$base trusted_by=$by hidden=$broken
 	if [ -n "$trusted" ]; then
 		[ -n "$only" ] || [ -z "$hidden" ] ||
@@ -446,6 +449,7 @@ settings_base() {
 	elif [ "$given" = "$default" ]; then
 		trusted=$default trusted_by=default
 	else
+		has "$tip" || ! dead_link "$mainwt/$conf" || base_fail "the main checkout's $conf may hide its base branch"
 		trusted=$default trusted_by=default
 		declared "$mainwt/"
 		why=''

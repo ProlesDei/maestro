@@ -28,13 +28,11 @@ post_release_url() (
 		(fetch_tip "$branch") || return 0
 		tip=$(tip_of "$branch") || return 0
 	fi
-	if [[ $trusted == *' settings' ]]; then
-		if has "$tip"; then
-			set=$(bash "$base_scripts/setting.sh" get --commit "$tip" 'Post-release check') || set=
-		else
-			set=$(bash "$base_scripts/setting.sh" get --base "$branch" 'Post-release check') &&
-				[[ $(tip_of "$branch") == "$tip" ]] || set=
-		fi
+	if [[ $trusted == *' settings' ]] && has "$tip"; then
+		set=$(bash "$base_scripts/setting.sh" get --commit "$tip" 'Post-release check') || {
+			set=''
+			at "$tip:" "$conf" || return 0
+		}
 	fi
 	for file in AGENTS.md CLAUDE.md; do
 		at "$tip:" "$file" || continue

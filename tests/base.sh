@@ -842,6 +842,20 @@ switched_origin() {
 	m update-ref refs/remotes/origin/development development
 	r bash "$wp/setting.sh" lines 'Parallel QA'
 	t "the new origin's parallel QA" line 'Parallel QA: no'
+	m checkout -q development
+	echo 'Parallel QA: yes' >"$s/m/AGENTS.md"
+	for name in "lines 'Parallel QA'" "get 'Parallel QA'"; do
+		m update-ref -d refs/remotes/origin/development
+		r eval "bash '$wp/setting.sh' $name"
+		t "setting.sh ${name%% *} asks the new origin with no tracking ref" eval 'out no && ! out yes'
+	done
+	m update-ref -d refs/remotes/origin/development
+	git -C "$s/alpha.git" branch -m development away
+	r bash "$wp/setting.sh" lines 'Parallel QA'
+	t "and stops when the new origin has no such branch" eval '[ "$rc" = 9 ] && quiet && err "origin has no branch development"'
+	git -C "$s/alpha.git" branch -m away development
+	rm -f "$s/m/AGENTS.md"
+	m checkout -q trunk
 	m update-ref refs/remotes/origin/development development
 	r bash "$wp/setting.sh" get --base development 'Post-release check'
 	t "the new origin's URL with a given base" line https://alpha.invalid/
@@ -909,6 +923,25 @@ post_release_stays_pinned() {
 	rm -f "$FX/curl"
 	r bash -c "$asks" _ "$qa/post-release.sh" "development $(m rev-parse development) settings"
 	t "the pinned commit's settings name the URL" grep -q 'https://settings.invalid/$' "$FX/curl"
+	repo '' ''
+	m checkout -q trunk
+	echo 'Post-release check: https://pinned.invalid/' >"$s/m/AGENTS.md"
+	save notes
+	m push -q origin trunk
+	pin=$(m rev-parse HEAD)
+	mkdir -p "$s/m/.maestro"
+	echo 'Post-release check: https://untracked.invalid/' >"$s/m/.maestro/project.conf"
+	for asks in 'source "$1" && post_release_report "$(post_release_url "$2")"' 'bash "$1"'; do
+		rm -f "$FX/curl"
+		r bash -c "$asks" _ "$qa/post-release.sh" "trunk $pin settings"
+		t "an untracked settings file names no URL" eval 'grep -q "https://pinned.invalid/\$" "$FX/curl" && [ "$(wc -l <"$FX/curl")" = 1 ]'
+	done
+	rm -f "$FX/curl"
+	ln -sf gone.conf "$s/m/.maestro/project.conf"
+	save link
+	r bash -c "$asks" _ "$qa/post-release.sh" "trunk $(m rev-parse HEAD) settings"
+	t "a dangling settings link asks no URL" [ ! -e "$FX/curl" ]
+	repo 'Base branch: development' '' trunk
 	rm -f "$FX/curl"
 	git -C "$s/o.git" update-ref -d refs/heads/development
 	r bash "$qa/post-release.sh"
@@ -939,6 +972,18 @@ prune_checks_its_base() {
 	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
 	t "prune-safe refuses a deleted base its clone still tracks" no_base "can't fetch origin/development"
 }
+dead_settings() { # dead_settings <what>: check, merge and prune all stop
+	r bash "$wp/setting.sh" check
+	t "setting.sh check refuses $1" eval '[ "$rc" = 9 ] && quiet && err "may hide its base branch"'
+	r bash "$wp/resolve-base.sh" --merge
+	t "a merge refuses $1" no_base "may hide its base branch"
+	targets development
+	approve_head
+	r bash "$qa/merge-gate.sh" --dry-run 1
+	t "merge-gate refuses $1" no_base "may hide its base branch"
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run
+	t "prune-safe refuses $1" no_base "may hide its base branch"
+}
 broken_settings_links() {
 	local link
 	for link in gone.conf project.conf; do
@@ -959,6 +1004,33 @@ broken_settings_links() {
 		approve_head
 		r bash "$qa/merge-gate.sh" --dry-run 1
 		t "merge-gate refuses a link to $link" eval '[ "$rc" != 0 ] && quiet'
+		echo 'Base branch: development' >"$s/m/AGENTS.md"
+		save notes
+		m push -q origin trunk
+		m branch maestro/x development
+		dead_settings "a link to $link beside notes that name a base"
+		r bash "$wp/resolve-base.sh" trunk
+		t "a review of the fix can still name trunk" line "trunk default settings"
+		repo 'Base branch: development' '' development
+		m branch maestro/x trunk
+		m checkout -q development
+		ln -sf "$link" "$s/m/.maestro/project.conf"
+		save link
+		m push -q origin development
+		m checkout -q trunk
+		targets development
+		approve_head
+		for c in "$wp/setting.sh check" "$qa/merge-gate.sh --dry-run 1" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
+			r bash $c
+			t "$(basename "${c%% *}") refuses a link to $link on the base trunk names" no_base "'s .maestro/project.conf"
+		done
+		repo '' ''
+		m checkout -q trunk
+		echo 'Base branch: trunk' >"$s/m/CLAUDE.md"
+		mkdir -p "$s/m/.maestro"
+		ln -s "$link" "$s/m/.maestro/project.conf"
+		m branch maestro/x development
+		dead_settings "an untracked link to $link"
 	done
 }
 safety_notes_add_up() {

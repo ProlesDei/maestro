@@ -59,6 +59,7 @@ main=$base
 err=$(fetch "+refs/heads/$main:refs/remotes/origin/$main") || die 1 "can't fetch origin/$main: $(head -n 1 <<<"$err")"
 tip=$(git rev-parse -q --verify "refs/remotes/origin/$main^{commit}") ||
 	die 1 "no origin/$main after the fetch"
+(source "$scripts/resolve-base.sh" && at "$tip:" "${conf:?}"; [[ $? != 2 ]]) || die 1 "can't read origin/$main's .maestro/project.conf"
 
 ours() {
 	local name=${1#refs/heads/} p
