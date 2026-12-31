@@ -109,6 +109,44 @@ if [ ${#vars[@]} -gt 0 ] && [ ${#prod[@]} = 0 ]; then
 	exit 3
 fi
 
+account_home() {
+	local uid entry
+	uid=$(id -u) || return 0
+	entry=$({ getent passwd "$uid" || id -P || grep "^[^:]*:[^:]*:$uid:" /etc/passwd; } 2>/dev/null) || return 0
+	entry=${entry%%$'\n'*}
+	entry=${entry%:*}
+	entry=${entry##*:}
+	case $entry in /*) printf '%s\n' "$entry" ;; esac
+}
+
+read_entries() {
+	local file=$1/maestro/production-data entry dir
+	if [[ ! -e $file && ! -L $file ]]; then
+		dir=${file%/*}
+		while [[ ! -e $dir && ! -L $dir && $dir != / && $dir != . ]]; do
+			dir=$(dirname -- "$dir") || { say refused; exit 1; }
+		done
+		[[ -d $dir && -x $dir ]] || { say refused; exit 1; }
+		return 0
+	fi
+	[[ -f $file ]] && {
+		while IFS= read -r entry || [[ -n $entry ]]; do
+			entry=${entry%$'\r'}
+			entry=${entry#"${entry%%[![:blank:]]*}"}
+			entry=${entry%"${entry##*[![:blank:]]}"}
+			[[ -z $entry ]] || prod+=("$entry")
+		done <"$file"
+	} || { say refused; exit 1; }
+}
+
+machine_entries() {
+	local config=${XDG_CONFIG_HOME:-${HOME-}/.config} account
+	account=$(account_home)
+	read_entries "$config"
+	[[ -z $account || $account/.config == "$config" ]] || read_entries "$account/.config"
+}
+machine_entries
+
 norm() { # absolute path with ., .. and // dropped
 	local out='' pending=$1/ part target links=0
 	while [ -n "$pending" ]; do
@@ -245,6 +283,26 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 entry_path() { case $1 in /* | \~ | \~/*) return 0 ;; *) return 1 ;; esac; }
 value_path() { [[ ! $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]] || file_uri "$1"; }
 
+hard_link_ids() {
+	find -H "$1" -type f -links +1 -exec stat "$2" '%d:%i' {} + 2>/dev/null
+}
+
+share_hard_link() {
+	local format=-Lc ids match
+	[[ -e $1 && -e $2 && ( -d $1 || -d $2 ) ]] || return 1
+	stat -Lc '%d:%i' / >/dev/null 2>&1 || format=-Lf
+	ids=$(hard_link_ids "$1" "$format") || return 0
+	[[ -n $ids ]] || return 1
+	match=$(
+		set -o pipefail
+		hard_link_ids "$2" "$format" | awk '
+			NR == FNR { sandbox[$0] = 1; next }
+			$0 in sandbox { found = 1 }
+			END { print found }' /dev/fd/3 - 3<<<"$ids"
+	) || return 0
+	[[ -n $match ]]
+}
+
 overlaps() { # one path equals the other or sits inside it
 	local a b
 	local -a paths values
@@ -255,6 +313,8 @@ overlaps() { # one path equals the other or sits inside it
 		for b in "${paths[@]}"; do
 			case $a in "$b"*) return 0 ;; esac
 			case $b in "$a"*) return 0 ;; esac
+			[[ ${a%/} -ef ${b%/} ]] && return 0
+			share_hard_link "${a%/}" "${b%/}" && return 0
 		done
 	done
 	return 1
@@ -288,33 +348,61 @@ has_token() { # the value holds the entry with no letter, digit, _ or - next to 
 }
 
 same_host() { # the value names the entry's host, and its path or one under it
-	V=$1 E=$2 awk 'function split_url(s, part,    i) {
+	V=$1 E=$2 awk 'function split_url(s, part, hosts,    i, n, jdbc) {
+			jdbc = sub(/^[Jj][Dd][Bb][Cc]:[A-Za-z0-9+.:-]*:\/\//, "", s)
 			sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
 			i = index(s, "/"); if (i) { part[2] = substr(s, i); s = substr(s, 1, i - 1) } else part[2] = ""
-			sub(/^.*@/, "", s); sub(/:[0-9]*$/, "", s); sub(/\/+$/, "", part[2])
-			part[1] = tolower(s)
+			sub(/\/+$/, "", part[2])
+			n = split(tolower(s), hosts, ",")
+			if (!jdbc && s ~ /@/) for (i = 1; hosts[i] !~ /@/; i++) hosts[i] = ""
+			for (i = 1; i <= n; i++) { sub(/^.*@/, "", hosts[i]); sub(/:[0-9]*$/, "", hosts[i]) }
+			return n
 		}
 		BEGIN {
-			split_url(ENVIRON["V"], v); split_url(ENVIRON["E"], e)
-			exit !(e[1] != "" && v[1] == e[1] && (e[2] == "" || v[2] == e[2] || index(v[2], e[2] "/") == 1))
+			vn = split_url(ENVIRON["V"], v, vhosts); en = split_url(ENVIRON["E"], e, ehosts)
+			if (e[2] != "" && v[2] != e[2] && index(v[2], e[2] "/") != 1) exit 1
+			for (i = 1; i <= en; i++) for (j = 1; j <= vn; j++)
+				if (ehosts[i] != "" && vhosts[j] == ehosts[i]) exit 0
+			exit 1
 		}'
 }
 
-bad=
-for name in ${vars[@]+"${vars[@]}"}; do
-	eval "val=\${$name-}"
+reaches_entry() {
+	local path=$2
+	case $2 in
+		\~ | \~/*)
+			[ -z "$3" ] || path=$3${2#\~}
+			case " ${vars[*]} " in
+				*' HOME '*) ;;
+				*) if reaches "$1" "$2"; then return 0; fi ;;
+			esac
+			;;
+	esac
+	reaches "$1" "$path"
+}
+
+check_value() {
+	local name=$1 val=$2 k entry hit account
 	if [ -z "$val" ]; then
 		say "unset $name"
 		bad=1
-		continue
+		return
 	fi
+	account=$(account_home)
 	k=0
 	for entry in "${prod[@]}"; do
 		k=$((k + 1))
 		hit=
+		case $entry in
+			./* | ../*)
+				say "refused $name: Production data entry $k is relative; use an absolute path"
+				bad=1
+				continue
+				;;
+		esac
 		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
 			hit=1
-		elif { entry_path "$entry" || file_uri "$entry"; } && reaches "$val" "$entry"; then
+		elif { entry_path "$entry" || file_uri "$entry"; } && reaches_entry "$val" "$entry" "$account"; then
 			hit=1
 		fi
 		if [ -n "$hit" ]; then
@@ -322,11 +410,20 @@ for name in ${vars[@]+"${vars[@]}"}; do
 			bad=1
 		fi
 	done
-done
-if [ -n "$bad" ]; then
-	say refused
-	exit 1
-fi
+}
+
+check_values() {
+	local bad=
+	while [ "$#" -gt 0 ]; do
+		check_value "$1" "${!1-}"
+		shift
+	done
+	if [ -n "$bad" ]; then
+		say refused
+		exit 1
+	fi
+}
+check_values ${vars[@]+"${vars[@]}"}
 if [ "$declared" = 'Production data' ] || [ "$declared" = 'Sandbox env' ]; then
 	say "no '$declared:' line in .maestro/project.conf or the base branch's agent notes"
 	say undeclared

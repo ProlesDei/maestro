@@ -2,21 +2,23 @@
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	set -euo pipefail
-	bash "$(dirname "$0")/on-github.sh" pr || exit
-else
-	bash "$(dirname "${BASH_SOURCE[0]}")/workflow.sh" github || exit
 fi
+maestro_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+source "$maestro_scripts/on-github.sh" || exit
+unset maestro_checked_pr
 
 maestro_gh_mode=${MAESTRO_GH_MODE:-auto}
 case $maestro_gh_mode in
 auto)
-	maestro_gh_mode=graphql
-	if ! maestro_probe=$(GH_PROMPT_DISABLED=1 gh api graphql -f 'query=query { viewer { login } }' 2>&1); then
-		if grep -Eiq '403|forbidden|permission|not accessible|access denied' <<<"$maestro_probe"; then
-			maestro_gh_mode=rest
+	maestro_gh_mode=$(
+		maestro_pin_github pr || exit
+		if ! maestro_probe=$(GH_PROMPT_DISABLED=1 gh api graphql -f 'query=query { viewer { login } }' 2>&1) &&
+			grep -Eiq '403|forbidden|permission|not accessible|access denied' <<<"$maestro_probe"; then
+			echo rest
+		else
+			echo graphql
 		fi
-	fi
-	unset maestro_probe ;;
+	) || exit ;;
 graphql | rest) ;;
 *) echo 'MAESTRO_GH_MODE must be auto, graphql or rest' >&2; exit 2 ;;
 esac
@@ -26,24 +28,30 @@ maestro_pr_command() {
 	if [[ $maestro_gh_mode == graphql ]]; then echo "gh pr $*"; else echo "pr.sh $*"; fi
 }
 
-maestro_repo_view() {
+maestro_api() (
+	maestro_pin_github pr || return
+	gh api "$@"
+)
+
+maestro_repo_view() (
+	maestro_pin_github pr || return
 	if [[ $maestro_gh_mode == graphql ]]; then
 		gh repo view --json "$1" --jq "$2"
 	else
 		gh api "$maestro_repo" | jq -r "{url:.html_url,defaultBranchRef:{name:.default_branch}} | $2"
 	fi
-}
+)
 
 maestro_comments() {
-	gh api --paginate "$maestro_repo/issues/$1/comments"
+	maestro_api --paginate "$maestro_repo/issues/$1/comments"
 }
 
 maestro_comment() {
-	gh api "$maestro_repo/issues/$1/comments" -F "body=@$2" --jq .id
+	maestro_api "$maestro_repo/issues/$1/comments" -F "body=@$2" --jq .id
 }
 
 maestro_find_pr() {
-	gh api "$maestro_repo/pulls?head={owner}:$1&state=$2&per_page=1" --jq "$3"
+	maestro_api "$maestro_repo/pulls?head={owner}:$1&state=$2&per_page=1" --jq "$3"
 }
 
 maestro_rest_view() {
@@ -105,6 +113,7 @@ maestro_rest_merge() {
 		branch=$(gh api "$maestro_repo/pulls/$n" | jq -er '
 			select(.head.repo.id != null and .head.repo.id == .base.repo.id and .head.ref != .base.ref)
 			| .head.ref | split("/") | map(@uri) | join("/")') || return
+		check_merge_policy --base "$4"
 	fi
 	result=$(gh api -X PUT "$maestro_repo/pulls/$n/merge" -f "sha=$sha" -f merge_method=merge) || return
 	jq -e '.merged == true' <<<"$result" >/dev/null || { echo "$result" >&2; return 1; }
@@ -115,9 +124,120 @@ maestro_rest_merge() {
 	fi
 }
 
+maestro_pr_flag() {
+	local takes='' switches=''
+	case "$1 $2" in
+	'review --comment') echo switch; return ;;
+	*' --'*)
+		case ${2#--} in
+		add-assignee | add-label | add-project | add-reviewer | app | assignee | attach | author | author-email | \
+		base | body | body-file | branch | color | comment | exclude | head | interval | jq | json | label | limit | \
+		match-head-commit | milestone | project | reason | recover | remove-assignee | remove-label | \
+		remove-project | remove-reviewer | reviewer | search | state | subject | template | title | worktree)
+			echo value ;;
+		admin | allow-escape-sequences | approve | auto | comments | conflict-status | create-if-none | \
+		delete-branch | delete-last | detach | disable-auto | draft | dry-run | edit-last | editor | fail-fast | \
+		fill | fill-first | fill-verbose | force | help | merge | name-only | no-maintainer-edit | patch | rebase | \
+		recurse-submodules | remove-milestone | request-changes | required | squash | undo | watch | web | yes)
+			echo switch ;;
+		esac
+		return ;;
+	esac
+	case $1 in
+	create | new) takes=aBbFHlmprTt switches=defw ;;
+	list | ls) takes=aABHlLqsSt switches=dw ;;
+	status) takes=qt switches=c ;;
+	checkout | co) takes=b switches=f ;;
+	checks) takes=iqt switches=w ;;
+	close) takes=c switches=d ;;
+	reopen) takes=c ;;
+	comment) takes=bF switches=ew ;;
+	diff) takes=e switches=w ;;
+	edit) takes=BbFmt ;;
+	lock) takes=r ;;
+	merge) takes=AbFt switches=dmrs ;;
+	revert) takes=bFt switches=d ;;
+	review) takes=bF switches=acr ;;
+	view) takes=qt switches=cw ;;
+	esac
+	case $2 in
+	-[$takes]) echo value ;;
+	-[h$switches]) echo switch ;;
+	esac
+}
+
 maestro_pr() (
 	set -o pipefail
+	maestro_pin_github pr || return
 	[[ $# -gt 0 ]] || { echo 'usage: pr.sh view|list|create|edit|diff|checks|merge ...' >&2; return 2; }
+	local arg url number repo value='' ambiguous='' merge_base='' flags kind disarm=''
+	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
+	for arg in "${@:2}"; do
+		if [[ -n $value ]]; then value=; continue; fi
+		flags=
+		case $arg in
+		--repo | --repo=*) flags=R ;;
+		--disable-auto=*) ambiguous='' disarm=no ;;
+		--*=*) ambiguous= ;;
+		--*)
+			case $(maestro_pr_flag "$1" "$arg") in
+			value) [[ -n $ambiguous ]] || value=1 ;;
+			switch)
+				[[ $arg != --disable-auto || -n $ambiguous$disarm ]] || disarm=yes
+				ambiguous= ;;
+			*) ambiguous=1 ;;
+			esac ;;
+		-?*) flags=${arg#-} ;;
+		*)
+			ambiguous=
+			if [[ $1 != create && $1 != new && $arg =~ ^[[:alpha:]]+:// ]]; then
+				url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
+				repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
+				number=${url##*/}
+				if [[ -z ${GH_REPO-} || $arg != "${2-}" || ! $number =~ ^[0-9]+$ || $url != "https://$repo/pull/$number" ]]; then
+					echo 'pr.sh: PR URL must match the settings remote' >&2
+					return 10
+				fi
+				set -- "$1" "$number" "${@:3}"
+			fi ;;
+		esac
+		while [[ -n $flags ]]; do
+			kind=$(maestro_pr_flag "$1" "-${flags:0:1}")
+			if [[ $flags == R* || ( -z $kind && $flags == *R* ) ]]; then
+				echo 'pr.sh: repository overrides are not allowed' >&2
+				return 10
+			fi
+			flags=${flags:1}
+			if [[ $kind == switch ]]; then ambiguous=; continue; fi
+			if [[ -z $kind ]]; then ambiguous=1
+			elif [[ -n $flags ]]; then ambiguous=
+			elif [[ -z $ambiguous ]]; then value=1
+			fi
+			break
+		done
+	done
+	if [[ $1 == merge ]]; then
+		[[ ${2-} =~ ^[0-9]+$ ]] || return 2
+	fi
+	if [[ $1 == merge && $disarm != yes ]]; then
+		die() { echo "pr.sh: $2" >&2; exit "$1"; }
+		source "$maestro_scripts/../../maestro-qa-lead/scripts/merge-policy.sh" || return
+		local maestro_checked_head=''
+		merge_base=$(check_pr_merge "$2" "$maestro_scripts") || return
+		read -r merge_base maestro_checked_head <<<"$merge_base"
+		if [[ -n $maestro_checked_head ]]; then
+			value=''
+			for arg in "$@"; do
+				if [[ $arg == --match-head-commit=* ]]; then
+					value=--match-head-commit arg=${arg#*=}
+				fi
+				[[ $value != --match-head-commit || $arg == "$maestro_checked_head" ]] ||
+					die 1 "$arg isn't the checked head $maestro_checked_head"
+				value=$arg
+			done
+			set -- "$1" "$2" --match-head-commit "$maestro_checked_head" "${@:3}"
+		fi
+	fi
 	if [[ $maestro_gh_mode == graphql ]]; then
 		gh pr "$@"
 		return
@@ -129,7 +249,7 @@ maestro_pr() (
 	create | list) ;;
 	*)
 		[[ $# -gt 0 ]] || return 2
-		n=${1##*/}
+		n=$1
 		[[ $n =~ ^[0-9]+$ ]] || return 2
 		shift ;;
 	esac
@@ -192,7 +312,7 @@ maestro_pr() (
 			gh api "$maestro_repo/pulls/$n" -H 'Accept: application/vnd.github.diff'
 		fi ;;
 	checks) maestro_rest_checks "$n" "$required" ;;
-	merge) maestro_rest_merge "$n" "$sha" "$delete" ;;
+	merge) maestro_rest_merge "$n" "$sha" "$delete" "$merge_base" ;;
 	*) return 2 ;;
 	esac
 )

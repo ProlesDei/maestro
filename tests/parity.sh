@@ -11,6 +11,7 @@ set -u
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 ref=${1-}
 s=$(mktemp -d)
+s=$(cd "$s" && pwd -P)
 trap 'rm -rf "$s"' EXIT
 new=$repo/skills old=$repo/skills
 if [ -n "$ref" ]; then

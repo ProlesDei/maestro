@@ -9,6 +9,7 @@ sk=${1:-$repo/skills}
 wp=$sk/maestro-working-principles/scripts qa=$sk/maestro-qa-lead/scripts
 prep=$sk/maestro-code-review/scripts/review-prep.sh
 root=$(mktemp -d)
+root=$(cd "$root" && pwd -P)
 trap 'rm -rf "$root"' EXIT
 real=$(command -v git)
 export HOME=$root GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -30,6 +31,10 @@ GH
 # origin says which branch is its default $ANSWERS times a run, then fails.
 cat >"$root/bin/git" <<GIT
 #!/usr/bin/env bash
+if [[ \$* == "remote get-url origin" && -n \${GH_HOST-} ]]; then
+	printf 'https://%s/team/project.git\n' "\$GH_HOST"
+	exit 0
+fi
 if [[ " \$* " == *" ls-remote --symref "* ]]; then
 	echo x >>"\$FX/asked"
 	[ "\$(wc -l <"\$FX/asked")" -le "\${ANSWERS:-99}" ] || exit 128
@@ -222,7 +227,7 @@ no_answer_no_settings() {
 	refused "$nobase"
 }
 only_github_answers() {
-	export ANSWERS=0 GH_SAYS=trunk
+	export ANSWERS=0 GH_SAYS=trunk GH_HOST=${root##*/}
 	repo '' '' trunk main
 	agree trunk default 1
 }
@@ -324,7 +329,7 @@ fetched_declarations() {
 	t "review can confirm the self-named base on trunk" line stop=none
 	approve_head
 	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge dry run accepts the repair on trunk" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	t "merge-gate leaves the repair on trunk to the owner" no_base "origin/trunk doesn't confirm"
 	targets development
 	r bash "$qa/merge-gate.sh" --dry-run 1
 	t "the repair cannot target development" eval '[ "$rc" != 0 ] && quiet'
@@ -339,7 +344,7 @@ fetched_declarations() {
 repair_merge() {
 	repo '' '' development
 	m checkout -q development
-	echo 'Base branch: development' >>"$s/m/.maestro/project.conf"
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >>"$s/m/.maestro/project.conf"
 	save integration
 	m push -q origin development
 	m checkout -q trunk
@@ -349,16 +354,14 @@ repair_merge() {
 	t "an unrelated PR on trunk still needs a confirmed base" no_base "origin/trunk doesn't confirm"
 	m checkout -q main
 	mkdir -p "$s/m/.maestro"
-	echo 'Base branch: development' >"$s/m/.maestro/project.conf"
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >"$s/m/.maestro/project.conf"
 	save repair
 	m push -q origin main
 	H=$(m rev-parse HEAD)
 	targets trunk
-	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "the repair needs fresh verdicts" eval '[ "$rc" = 1 ] && quiet && err "action=review"'
 	approve_head
 	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge dry run accepts the settings repair" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	t "merge-gate leaves an owner-only repo's settings PR to the owner" no_base "origin/trunk doesn't confirm"
 	m checkout -qb staging trunk
 	echo 'Base branch: staging' >"$s/m/AGENTS.md"
 	save staging
@@ -367,7 +370,32 @@ repair_merge() {
 	r bash "$prep" 1 trunk
 	t "review accepts the development repair with staging present" eval '[ "$rc" = 0 ] && line stop=none'
 	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge dry run accepts the development repair with staging present" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	t "merge-gate leaves the development repair to the owner with staging present" no_base "origin/trunk doesn't confirm"
+}
+base_change() {
+	local at
+	repo '' '' trunk development
+	m checkout -q development
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >"$s/m/.maestro/project.conf"
+	save integration
+	m push -q origin development
+	m checkout -q -B main trunk
+	echo 'Base branch: development' >>"$s/m/.maestro/project.conf"
+	save declares
+	m push -qf origin main
+	H=$(m rev-parse HEAD)
+	targets trunk
+	approve_head
+	for at in development trunk-only; do
+		if [ $at = development ]; then
+			m checkout -q development
+		else
+			rm -rf "$s/m"
+			git clone -q --single-branch -b trunk "file://$s/o.git" "$s/m"
+		fi
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "merge-gate leaves a new base branch to a person from a $at checkout" eval '[ "$rc" = 8 ] && no_base "change of base branch"'
+	done
 }
 branch_notes_scan() {
 	local i
@@ -772,7 +800,7 @@ merge_asks_once() {
 	rm -f "$FX/curl"
 	targets trunk
 	r bash $reviewed
-	t "merge-reviewed with no answer asks no URL and says so" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ] && err "no Post-release check"'
+	t "merge-reviewed with no answer leaves the PR open and asks no URL" eval '[ "$rc" = 9 ] && quiet && [ "$(jq -r .state "$FX/pr.json")" = OPEN ] && [ ! -e "$FX/curl" ] && err "no Post-release check"'
 	targets trunk
 	r bash $gate
 	t "merge-gate with no answer merges nothing" eval '[ "$rc" = 6 ] && quiet'
@@ -806,7 +834,7 @@ one_place() {
 
 cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
-	unconfirmed_and_no_settings_on_trunk unconfirmed_integration escaped_declarations fetched_declarations repair_merge branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
+	unconfirmed_and_no_settings_on_trunk unconfirmed_integration escaped_declarations fetched_declarations repair_merge base_change branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings

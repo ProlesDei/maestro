@@ -9,6 +9,7 @@
 # 7: origin isn't on GitHub or gh is missing (on-github.sh).
 # Exit 8 leaves the PR open for an outside merger named in the base's
 # settings or notes. Exit 9 stops before merge on a settings error.
+# Exit 10 stops the merge until GH_REPO matches the settings remote or is unset.
 set -euo pipefail
 die() { printf 'merge-reviewed: %s\n' "${2//$'\n'/ }" >&2; exit "$1"; }
 [[ $# == 4 ]] || die 2 'usage: merge-reviewed.sh pr head base tested_base'
@@ -43,30 +44,30 @@ check_open_pr() {
 check_open_pr
 principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 source "$principles/resolve-base.sh"
-remote=$(git ls-remote "${base_remote:?}" "refs/heads/$base" 2>/dev/null) || die 6 "not merged: git ls-remote $base_remote failed"
-remote=${remote%%$'\t'*}
+git ls-remote --exit-code "${base_remote:?}" "refs/heads/$base" >/dev/null 2>&1 || {
+	[[ $? != 2 ]] || die 3 "base $base moved since QA pass: gone"
+	die 6 "not merged: git ls-remote $base_remote failed"
+}
+trusted=$(resolve_base --merge) || die 9 'no trusted base branch, no Post-release check'
+[[ ${trusted%% *} == "$base" ]] || die 1 "action=refuse: $base isn't the project's base branch; ${trusted%% *} is"
+read -r _ remote _ <<<"$trusted"
 if [[ $remote != "$tested_base" ]]; then
-	[[ -n $remote ]] || die 3 "base $base moved since QA pass: gone"
 	gd() { git -c diff.relative=false -c diff.external= diff --no-ext-diff --no-renames --name-only "$@" 2>/dev/null; }
-	git fetch -q "$base_remote" "$remote" 2>/dev/null && git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
+	git merge-base --is-ancestor "$tested_base" "$remote" 2>/dev/null &&
 		ours=$(gd "$tested_base...$head") && theirs=$(gd "$tested_base" "$remote") ||
 		die 3 "base $base moved since QA pass: $remote, and git couldn't compare it"
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
-check_merge_policy --commit "$remote"
+check_gate_policy "$base" "$remote"
+check_setup "$base" "$remote" "$head"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
-release_url=
-if trusted=$(bash "$principles/resolve-base.sh" "$base"); then
-	release_url=$(post_release_url "$trusted")
-else
-	echo 'merge-reviewed: no Post-release check: no trusted base branch to read it from' >&2
-fi
+release_url=$(post_release_url "$trusted")
 merge_at_base() {
 	local base=$1
 	check_open_pr
-	out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
+	out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || [[ $? != 8 ]] || die 8 "$out"
 }
 merge_at_base "$base"
 view=$(maestro_pr view "$pr" --json "$fields" 2>/dev/null) || die 6 "merge state unknown: gh couldn't read PR $pr: $out"

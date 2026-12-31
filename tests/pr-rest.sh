@@ -8,8 +8,9 @@ trap 'rm -rf "$s"' EXIT
 cd "$s"
 git init -q -b main
 git -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+H=$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m head 'HEAD^{tree}')
 git remote add origin .
-export PATH="$s:$PATH" H=1111111111111111111111111111111111111111 M=2222222222222222222222222222222222222222
+export PATH="$s:$PATH" H M=2222222222222222222222222222222222222222
 unset MAESTRO_GH_MODE
 printf '#!/bin/sh\nexit 0\n' >./sleep
 chmod +x sleep
@@ -117,5 +118,5 @@ echo 'ok: available GraphQL keeps gh pr'
 : >calls
 MAESTRO_GH_MODE=graphql bash "$helper" view 7 --json number | grep -q number
 MAESTRO_GH_MODE=rest bash "$helper" view 7 --json number | grep -q number
-[ "$(wc -l <calls)" = 2 ]
+[ "$(wc -l <calls)" -eq 2 ]
 echo 'ok: mode overrides skip probe'

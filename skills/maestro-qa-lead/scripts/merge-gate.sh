@@ -32,6 +32,7 @@
 # auto-merge or refused), with gh's reason; 6: gh couldn't read the
 # state, so reread the PR; 7: origin isn't on GitHub or gh is missing
 # (on-github.sh). Each but 0 and 2 gives its reason in one stderr line.
+# Exit 10 stops the merge until GH_REPO matches the settings remote or is unset.
 set -euo pipefail
 die() { echo "merge-gate: $2" >&2; exit "$1"; }
 dry='' spec=''
@@ -52,19 +53,19 @@ view=$(maestro_pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr
 head=$(jq -r .headRefOid <<<"$view")
 [[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
 target=$(jq -r 'select(.state == "OPEN" and .isCrossRepository == false) | .baseRefName' <<<"$view")
+me=$(maestro_api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
+comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
-trusted=$(resolve_base --merge "$head" "$target") || {
+trusted=$(resolve_base --merge "$target") || {
 	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
 	die 6 "no trusted base branch"
 }
-main=${trusted%% *}
+read -r main oid _ <<<"$trusted"
 why=$(jq -r --arg main "$main" '[
 	if .state != "OPEN" then "state \(.state)" else empty end,
 	if .baseRefName != $main then "base \(.baseRefName) isn'"'"'t \($main)" else empty end,
 	if .isCrossRepository then "fork" else empty end] | join(", ")' <<<"$view")
 [[ -z $why ]] || die 1 "action=stop: PR $pr: $why"
-me=$(gh api user --jq .login) && [[ -n $me ]] || die 6 "gh couldn't read its own login"
-comments=$(maestro_comments "$pr") || die 6 "gh couldn't read PR $pr's comments"
 firsts=$(jq -r --arg me "$me" \
 	'.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR" or ($me != "" and .user.login == $me)) | ([.id, (.body | scan("(?<![0-9A-Za-z])[0-9]{6,}(?![0-9A-Za-z])"))] | join(" ")) + "|" + (.body | split("\n") | map(select(test("\\S") and (test("^\\s*```") | not))) | (.[0] // "") | sub("^[\\s*_#`>]+"; ""))' <<<"$comments") ||
 	die 6 "gh couldn't read PR $pr's comments"
@@ -143,7 +144,9 @@ jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author
 	(map(select(.fu != [])) | last // empty | "merge-gate: open follow-ups from \(.f[0:80]):", (.fu[] | "  \(.)"))' <<<"$comments" >&2 ||
 	die 6 "jq couldn't read PR $pr's escalations"
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
-check_merge_policy --base "$main"
+[[ $oid != - ]] || die 9 "couldn't read $main"
+check_gate_policy "$main" "$oid"
+check_setup "$main" "$oid" "$head"
 cmd=(merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then
 	maestro_pr_command "${cmd[@]}"
@@ -167,7 +170,10 @@ merge_at_base() {
 			die 1 "action=stop: invalid head branch for PR $pr"
 		cmd=(merge "$pr" --merge --match-head-commit "$head")
 	fi
-	out=$(maestro_pr "${cmd[@]}" 2>&1) || rest_branch=''
+	out=$(maestro_pr "${cmd[@]}" 2>&1) || {
+		[[ $? != 8 ]] || die 8 "$out"
+		rest_branch=''
+	}
 }
 merge_at_base "$main"
 out=${out//$'\n'/ }
@@ -176,9 +182,9 @@ view=$(maestro_pr view "$pr" --json "$fields") || die 6 "merge state unknown: gh
 [[ $(jq -r .baseRefName <<<"$view") == "$main" ]] || die 1 "action=stop: PR $pr merged outside $main"
 merge=$(jq -r '.mergeCommit.oid // ""' <<<"$view")
 [[ $merge =~ ^[0-9a-f]{40}$ ]] || die 6 "merge state unknown: PR $pr merged with no merge commit"
-if [[ -n $rest_branch ]] && ref=$(gh api "${maestro_repo:?}/git/ref/heads/$rest_branch" 2>/dev/null) &&
+if [[ -n $rest_branch ]] && ref=$(maestro_api "${maestro_repo:?}/git/ref/heads/$rest_branch" 2>/dev/null) &&
 	[[ $(jq -r .object.sha <<<"$ref") == "$head" ]]; then
-	gh api -X DELETE "$maestro_repo/git/refs/heads/$rest_branch" >/dev/null 2>&1 || true
+	maestro_api -X DELETE "$maestro_repo/git/refs/heads/$rest_branch" >/dev/null 2>&1 || true
 fi
 echo "$merge"
 post_release_report "$release_url"

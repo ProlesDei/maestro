@@ -28,6 +28,9 @@ case "$1 $2" in
 "pr merge") jq '.state = "MERGED" | .mergeCommit = {oid: "'"$(printf m%.0s {1..40} | tr m e)"'"}' "$d/pr.json" >"$d/x" && mv "$d/x" "$d/pr.json" ;;
 api*)
 	for a; do case $a in body=@*) cp "${a#body=@}" "$d/posted" ;; esac; done
+	if [ -f "$d/posted" ] && [ -f "$d/lose-worktree" ]; then
+		mv "$d/../nogit/.git" "$d/saved-git" || exit 1
+	fi
 	jq -r "$jqf" <<<'{"id":4242}' ;;
 *) exit 1 ;;
 esac
@@ -35,7 +38,9 @@ EOF
 chmod +x "$s/bin/gh"
 export PATH="$s/bin:$PATH" FAKE_GH=$s/gh
 
-H=$(printf a%.0s {1..40}) H2=$(printf b%.0s {1..40}) G=$(printf c%.0s {1..40})
+H=$(GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' \
+	git -C "$s/t" -c user.name=test -c user.email=test commit-tree -m head "$(git -C "$s/t" mktree </dev/null)")
+H2=$(printf b%.0s {1..40}) G=$(printf c%.0s {1..40})
 # pr <head> [fork] [base]: reset the fake PR and its comments.
 pr() {
 	rm -rf "$s/gh" && mkdir "$s/gh" && echo '[]' >"$s/gh/comments.json"
@@ -121,7 +126,12 @@ if run bash "$post" 7 "$H" "$s/note"; [ $? = 1 ] && ! posted && ! grep -q 'stats
 	ok "post: a refusal keeps exit 1 and no stats warning"
 else bad "post: a refusal keeps exit 1"; fi
 mkdir "$s/nogit" && pr "$H" && echo "$go" >"$s/note"
-if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err" && posted && [ ! -s "$s/err" ]; then
+(cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err"
+if [ $? = 10 ] && ! posted && [ ! -s "$s/gh/calls" ] && grep -q 'worktree' "$s/err" && ! grep -q 'stats row' "$s/err"; then
+	ok "post: refuses outside a worktree before gh without a stats warning"
+else bad "post: no worktree must stop the post"; fi
+git init -q "$s/nogit" && touch "$s/gh/lose-worktree"
+if (cd "$s/nogit" && GIT_CEILING_DIRECTORIES=$s bash "$post" 7 "$H" "$s/note") >"$s/out" 2>"$s/err" && posted && [ -d "$s/gh/saved-git" ] && [ ! -s "$s/err" ]; then
 	ok "post: no stats warning outside a git repo"
 else bad "post: no stats warning outside a git repo"; fi
 
@@ -246,7 +256,7 @@ k="Kickback: 1 blockers at $H2"
 pr "$H" && say OWNER x "$k" && say OWNER x "$capnote" && say OWNER x "$rr" && say NONE bot "$pass"
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ] && grep -qx "merge-gate: open follow-ups from Escalation: review at $H: round cap:" "$s/err" &&
 	grep -qx "  - F4 \[blocker\] api/save.ts:41 (criterion 2): drops the key. Invariant: every retry sends the key. Sweep: api/" "$s/err" &&
-	[ "$(wc -l <"$s/err")" = 2 ]; then
+	[ "$(wc -l <"$s/err")" -eq 2 ]; then
 	ok "gate: --dry-run on a round-cap PR prints the standing blockers"
 else bad "gate: --dry-run prints follow-ups"; fi
 pr "$H" && say OWNER x "$k" && say OWNER x "Escalation: review at $H2: round cap" && say OWNER x "$rr" && say NONE bot "$pass"

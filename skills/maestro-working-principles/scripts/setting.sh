@@ -96,6 +96,7 @@ elif [ -n "$file" ]; then
 	read_file "$file"
 else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	[[ -n $mainwt && $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] || fail 'run inside a git worktree'
 	tip=''
 	if [ -n "$commit" ]; then
 		git cat-file -e "$commit^{commit}" 2>/dev/null || fail "can't read base commit"
@@ -103,8 +104,6 @@ else
 	elif [ -z "$base" ]; then
 		if [ "$cmd" = lines ] && [[ $keys == *';Sandbox env;'* ]]; then
 			mode=--sandbox
-		else
-			[ -n "$mainwt" ] || none
 		fi
 		case $cmd$keys in
 		'rules;' | 'get;Screen proof;')
@@ -114,6 +113,9 @@ else
 		[ "$cmd$keys" != 'get;Screen proof;' ] || offline=--offline-if-absent
 		found=$(resolve_base "$mode" "$offline") || exit 9
 		[ -n "$found" ] || none
+		if [[ $cmd == check && -f $mainwt/$conf ]] && [[ -n $(git -C "$mainwt" status --porcelain -- "$conf") ]]; then
+			echo "setting: uncommitted $conf is not in use for project rules" >&2
+		fi
 		base=${found%% *}
 		[ "$mode" = --settings ] || tip=${found#* }
 	elif [ "$mode" = --rules ] && [ "$cmd" != check ]; then
@@ -160,9 +162,11 @@ parse="$base_decode"'
 		}
 		return r
 	}
+	function relative(k, v) { return k == "Production data" && v ~ /(^| )\.\.?\// }
 	function valid(k, v,    i, m, w) {
 		if (v ~ /[[:cntrl:]]/) return 0
 		if (index(";" legacy ";", ";" k ";") && v ~ /[\140\042\047]/) return 0
+		if (relative(k, v)) return 0
 		if (k == "Settings format") return v ~ /^[12]$/
 		if (k == "Project") return v ~ /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
 		if (k == "Tests per change") return v == "required" || v == "asked"
@@ -191,7 +195,7 @@ parse="$base_decode"'
 			}
 			if (!added && index(";" project ";", ";" k ";")) added = NR
 			if (v == "") bad(";" k ";", NR, k " has no value")
-			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k (k == "Check" ? ", use one Check line per command" : ""))
+			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k (k == "Check" ? ", use one Check line per command" : relative(k, v) ? ", use absolute file paths" : ""))
 			else if ((k in seen) && !(k in list)) bad(";" k ";", NR, k " is already set on line " seen[k])
 			else {
 				if (k == "Base branch") v = decode_base(v)
@@ -262,7 +266,9 @@ while [ -n "$keys" ]; do
 				text=$(<"$mainwt/$f") || fail "can't read the main checkout's $f"
 			fi
 			found=$(noted "$k")
-			[ -z "$found" ] || { printf '%s\n' "$found"; break; }
+			[ -n "$found" ] || continue
+			printf '%s\n' "$found"
+			[ "$k" = 'Merged by' ] || break
 		done
 	done
 done

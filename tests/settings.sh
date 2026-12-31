@@ -6,6 +6,7 @@ wp=$repo/skills/maestro-working-principles/scripts
 qa=$repo/skills/maestro-qa-lead/scripts
 prep=$repo/skills/maestro-code-review/scripts/review-prep.sh
 s=$(mktemp -d)
+s=$(cd "$s" && pwd -P)
 trap 'rm -rf "$s"' EXIT
 export HOME=$s GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export TMPDIR=$s/tmp FX=$s/fx
@@ -64,6 +65,8 @@ Sandbox env: OK 1BAD|Sandbox env
 Production dta: /srv/x|Production data
 Production data: "/srv/x"|Production data
 Production data = /srv/x|Production data
+Production data: ./data/prod.db|Production data
+Production data: /srv/x ../data/prod.db|Production data
   # Round cap: 3|Round cap
 Settings format: one|Round cap
 Settings fromat: 2|Round cap
@@ -120,6 +123,10 @@ is "rules still ignores the untracked file" 0 '' - -- st rules
 conf "$s/w" 'Round cap: 4\n'
 is "the main checkout's copy counts when origin/main has none" 0 4 - -- st get 'Round cap'
 is "check --base validates the untracked file" 0 settings=ok - -- st check --base main
+is "check warns that rules ignore an uncommitted file" 0 settings=ok "not in use for project rules" -- st check
+git -C "$s/w" add .maestro/project.conf
+is "check also warns about staged rules" 0 settings=none "not in use for project rules" -- st check
+git -C "$s/w" restore --staged .maestro/project.conf
 git -C "$s/w" checkout -q -b maestro/y
 is "but not from a main checkout on a PR branch" 0 '' - -- st get 'Round cap'
 is "check --base ignores an untracked file on a PR branch" 0 settings=none - -- st check --base main
