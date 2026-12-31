@@ -49,13 +49,15 @@ bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
 fields=state,headRefOid,baseRefName,isCrossRepository,mergeCommit
 view=$(maestro_pr view "$pr" --json "$fields") || die 6 "gh couldn't read PR $pr"
-trusted=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+head=$(jq -r .headRefOid <<<"$view")
+[[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
+target=$(jq -r 'select(.state == "OPEN" and .isCrossRepository == false) | .baseRefName' <<<"$view")
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
+trusted=$(resolve_base --merge "$head" "$target") || {
 	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
 	die 6 "no trusted base branch"
 }
 main=${trusted%% *}
-head=$(jq -r .headRefOid <<<"$view")
-[[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
 why=$(jq -r --arg main "$main" '[
 	if .state != "OPEN" then "state \(.state)" else empty end,
 	if .baseRefName != $main then "base \(.baseRefName) isn'"'"'t \($main)" else empty end,
