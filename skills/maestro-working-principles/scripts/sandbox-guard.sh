@@ -132,38 +132,75 @@ norm() { # absolute path with ., .. and // dropped
 	paths+=("$out/")
 }
 
-file_uri() { case $1 in [Ff][Ii][Ll][Ee]:/*) return 0 ;; *) return 1 ;; esac; }
+file_uri() { case $1 in [Ff][Ii][Ll][Ee]:*) return 0 ;; *) return 1 ;; esac; }
+
+uri_path() {
+	p=${1#*:}
+	p=${p%%[?#]*}
+	case $p in
+		//*/*) p=${p#//}; p=/${p#*/} ;;
+		//*) p=/ ;;
+	esac
+}
+
+url_dots() {
+	local out='' pending=${p#/}/ part
+	while [ -n "$pending" ]; do
+		part=${pending%%/*}
+		pending=${pending#*/}
+		case $part in
+			. | %2[Ee]) ;;
+			.. | .%2[Ee] | %2[Ee]. | %2[Ee]%2[Ee]) out=${out%/*} ;;
+			*) out=$out/$part ;;
+		esac
+	done
+	p=${out:-/}
+}
+
+decode() {
+	local out='' hex byte
+	while [[ $p == *%* ]]; do
+		out=$out${p%%\%*}
+		p=${p#*%}
+		hex=${p:0:2}
+		case $hex in 00) return 1 ;; [[:xdigit:]][[:xdigit:]]) ;; *) return 1 ;; esac
+		printf -v byte '%b' "\\x$hex"
+		out=$out$byte
+		p=${p:2}
+	done
+	p=$out$p
+}
 
 resolve() { # absolute, physical path; parts that don't exist yet are kept as written
-	local p=$1 decoded='' hex byte cwd lexical LC_ALL=C
-	local -a starts
-	if file_uri "$p"; then
-		p=${p#*:}
-		p=${p%%[?#]*}
-		case $p in
-			//*/*) p=${p#//}; p=/${p#*/} ;;
-			//*) p=/ ;;
-		esac
-		while [[ $p == *%* ]]; do
-			decoded=$decoded${p%%\%*}
-			p=${p#*%}
-			hex=${p:0:2}
-			case $hex in 00) return 1 ;; [[:xdigit:]][[:xdigit:]]) ;; *) return 1 ;; esac
-			printf -v byte '%b' "\\x$hex"
-			decoded=$decoded$byte
-			p=${p:2}
-		done
-		p=$decoded$p
+	local p=$1 cwd lexical slash='\' LC_ALL=C
+	local -a readings starts
+	readings=()
+	starts=()
+	if file_uri "$1"; then
+		case ${1#*:} in /*) ;; *) readings=("$1") ;; esac
+		uri_path "$1"
+		decode || return 1
+		readings+=("$p")
+		p=${1//[$'\t\r\n']/}
+		p=${p//"$slash"//}
+		uri_path "$p"
+		url_dots
+		decode || return 1
+		readings+=("$p")
+	else
+		case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
+		readings=("$p")
 	fi
-	case $p in \~) p=$HOME ;; \~/*) p=$HOME/${p#\~/} ;; esac
-	case $p in
-		/*) starts=("$p") ;;
-		*)
-			cwd=$(pwd -P && printf .) || return 1
-			cwd=${cwd%$'\n'.}
-			starts=("$PWD/$p" "$cwd/$p")
-			;;
-	esac
+	for p in "${readings[@]}"; do
+		case $p in
+			/*) starts+=("$p") ;;
+			*)
+				cwd=$(pwd -P && printf .) || return 1
+				cwd=${cwd%$'\n'.}
+				starts+=("$PWD/$p" "$cwd/$p")
+				;;
+		esac
+	done
 	paths=()
 	for p in "${starts[@]}"; do
 		norm "$p" lexical || return 1

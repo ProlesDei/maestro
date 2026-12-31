@@ -505,6 +505,7 @@ ln -s base/work "$s/sg/cwd"
 ln -s ../sub/daily "$s/sg/base/away"
 ln -s "$s/prod/live" "$s/sg/base/live"
 ln -s "$s/prod/live" "$s/sg/side"
+ln -s "$s/prod/live" "$s/sg/sub/file:live"
 git -C "$s/sg" remote add origin .
 save_lists() { git -C "$s/sg" add -A && git -C "$s/sg" commit -qm lists; }
 printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
@@ -523,6 +524,11 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	"a file symlink after collapsing ..|daily/away/../db:latest|zz9" \
 	"a file URI through a symlink|file://$s/alias|zz9" "an encoded file URI|file://$s/%70rod/live|zz9" \
 	"a file URI with a host|FILE://localhost$s/pr%6Fd%2Flive?mode=ro#x|zz9" \
+	"a file URI with an empty segment before ..|file://$s/sg/sub//../chain|zz9" \
+	"a file URI with an empty segment before an encoded ..|file://$s/sg/sub//%2e%2E/chain|zz9" \
+	"a file URI with a backslash before ..|file://$s/sg/sub/x\\..\\chain|zz9" \
+	"a relative file URI|file:chain?mode=ro|zz9" "a relative file URI in a directory|file:daily/db%3Alatest?mode=ro|zz9" \
+	"a relative file URI with ..|file:../../alias?mode=ro|zz9" "a symlink whose name starts with file:|file:live|zz9" \
 	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
 	"a production database URL with a port|$tmpd|postgresql://u:pw@DB.example.invalid:5432/app?sslmode=require" \
 	"a production database URL with a port and no scheme|$tmpd|db.example.invalid:5432/app" "a production bucket|$tmpd|s3://prod-bucket/k"; do
@@ -545,6 +551,12 @@ sgr APP_DATA="file://$s/safe/new%20file" DB_URL=zz9 bash "$sg" -- echo RAN
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 	ok "sandbox-guard: passes a file URI through a safe symlink"
 else bad "sandbox-guard: passes a file URI through a safe symlink"; fi
+for a in "file:new.db?mode=rwc" "file://$s/sg/sub//../new"; do
+	sgr APP_DATA="$a" DB_URL=zz9 bash "$sg" -- echo RAN
+	if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
+		ok "sandbox-guard: passes a safe ${a##*"$s"}"
+	else bad "sandbox-guard: passes a safe ${a##*"$s"}"; fi
+done
 sgr APP_DATA="daily/away/../test:db" DB_URL=zz9 bash "$sg" -- echo RAN
 if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
 	ok "sandbox-guard: passes .. and a colon when both paths are safe"
@@ -573,6 +585,14 @@ sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
 if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
 	ok "sandbox-guard: checks .. in a production file URI both ways"
 else bad "sandbox-guard: checks .. in a production file URI both ways"; fi
+for a in "file://$s/sg/sub//../chain" "file://$s/sg/sub//%2e%2e/chain" "file:chain?mode=ro"; do
+	printf 'Sandbox env: APP_DATA\nProduction data: %s\n' "$a" >"$s/sg/AGENTS.md"
+	save_lists
+	sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
+	if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+		ok "sandbox-guard: refuses a path declared as ${a##*"$s"}"
+	else bad "sandbox-guard: refuses a path declared as ${a##*"$s"}"; fi
+done
 rm "$s/sg/AGENTS.md"
 save_lists
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
