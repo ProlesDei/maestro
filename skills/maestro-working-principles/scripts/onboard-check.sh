@@ -10,10 +10,16 @@ source "$scripts/resolve-base.sh" || exit 1
 source "$scripts/sandbox-lines.sh" || exit 1
 : "${conf:?}" "${base_remote:?}"
 
+source "$scripts/on-github.sh" || exit 1
+github=1
+maestro_pin_github onboard-check --offline || {
+	case $? in 7 | 8) github='' ;; *) exit 10 ;; esac
+}
 default='' default_oid=''
 if ! learn_default || ! valid_branch "$default"; then
 	default_oid=''
-	default=$(gh api --method GET 'repos/{owner}/{repo}' 2>/dev/null | jq -r '.default_branch // empty')
+	default=''
+	[ -z "$github" ] || default=$(gh api --method GET 'repos/{owner}/{repo}' 2>/dev/null | jq -r '.default_branch // empty')
 	valid_branch "$default" || default=''
 fi
 base='' broken=''
@@ -207,7 +213,7 @@ protection() {
 		local accepted=''
 	else
 		encoded=$(jq -nr --arg branch "$branch" '$branch | @uri')
-		if result=$(gh api --method GET "repos/{owner}/{repo}/branches/$encoded" 2>/dev/null); then
+		if [ -n "$github" ] && result=$(gh api --method GET "repos/{owner}/{repo}/branches/$encoded" 2>/dev/null); then
 			case $(jq -r '.protected | booleans' <<<"$result" 2>/dev/null) in true) state=ok ;; false) state=missing ;; esac
 		fi
 	fi
