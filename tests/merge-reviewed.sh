@@ -547,6 +547,43 @@ base_pr 'a folder in place of the settings file on both sides' folder nothing
 allowed
 gate 0 "$would_merge" ''
 
+legacy() { mkdir -p .maestro; echo 'Round cap: 3' >.maestro/project.conf; }
+owner_settings() { settings $'Round cap: 3\nProject: one\nMerged by: outside'; }
+owner_agents() { echo '- Merged by: outside' >AGENTS.md; }
+owner_claude() { echo 'Merged by: outside' >CLAUDE.md; }
+owner_marker() { echo 'Merged by: outside if ~/marker' >AGENTS.md; }
+first_outside() {
+    base_pr "$@"
+    refused 8 'first Merged by: outside'
+    direct 8 '' 'first Merged by: outside'
+    gate 8 '' 'first Merged by: outside'
+}
+first_outside 'a PR that adds the first owner-only rule to legacy settings' legacy owner_settings
+first_outside 'a PR that adds the first owner-only rule to AGENTS.md' nothing owner_agents
+first_outside 'a PR that adds the first owner-only rule to CLAUDE.md' plain owner_claude
+base_pr 'a PR that adds an owner-only rule for machines with a marker this one lacks' plain owner_marker
+allowed
+direct 0 merged ''
+gate 0 "$would_merge" ''
+
+# dev_pr <name> <dev files> <PR files>: as base_pr, onto dev, which the default branch names.
+dev_pr() {
+    base_pr "$@"
+    git checkout -qf --detach "$G"
+    write_rules 'Base branch: dev' '' ''
+    default_tip=$(git rev-parse HEAD) target=dev
+    git checkout -qf --detach "$G"
+    git push -qf origin "$default_tip:refs/heads/rules" "$tested:refs/heads/dev"
+    start "$1" "$default_tip"
+    open "$H" OPEN dev
+    allowed
+    direct 0 merged ''
+    gate 0 "$would_merge" ''
+}
+dev_pr 'a normal PR into dev' plain nothing
+dev_pr 'project settings with an owner-only rule installed into dev' legacy owner_settings
+dev_pr 'notes with an owner-only rule installed into dev' plain owner_agents
+
 first_settings 'a setup PR whose head is not in this clone' .maestro/project.conf
 git clone -q --single-branch -b base "$tmp/origin" "$tmp/shallow"
 cd "$tmp/shallow"

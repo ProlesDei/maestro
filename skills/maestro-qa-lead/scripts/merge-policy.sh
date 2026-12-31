@@ -76,6 +76,22 @@ check_setup() {
 		! ask_default || [[ ${default:?} == "$branch" ]] || exit 0
 		die 8 "a person must merge the change of base branch to $new, leave the PR open"
 	) || exit
+	check_first_outside "$@"
+}
+
+check_first_outside() {
+	(
+		branch=$1 oid=$2 head=$3 maestro_merge_rules=''
+		source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
+		tree=$(git merge-tree --write-tree "$oid" "$head" 2>/dev/null) || tree=$head
+		for f in "${conf:?}" AGENTS.md CLAUDE.md; do
+			! at "$tree:" "$f" || maestro_merge_rules+=$(noted 'Merged by')$'\n'
+		done
+		(enforce_merge_rules) 2>/dev/null
+		[[ $? == 8 ]] || exit 0
+		! ask_default || [[ ${default:?} == "$branch" ]] || exit 0
+		die 8 "a person must merge the first Merged by: outside, leave the PR open"
+	) || exit
 }
 
 check_pr_merge() {
