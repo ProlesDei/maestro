@@ -86,8 +86,8 @@ if [[ -n ${HELPER-} ]]; then
 		[[ $# == 7 && ( $4 == --body || $4 == -b ) && $5 == "$LINK" &&
 			( $6 == --title || $6 == -t ) && $7 == "$LINK" ]] || exit 1
 		echo edited ;;
-	'pr view 21 '*) jq -n --arg base "$BASE" '{state:"OPEN",baseRefName:$base,isCrossRepository:false}' ;;
-	'api repos/{owner}/{repo}/pulls/21') jq -n --arg base "$BASE" '{state:"open",base:{ref:$base,repo:{id:1}},head:{repo:{id:1}}}' ;;
+	'pr view 21 '*) jq -n --arg base "$BASE" --arg head "$HEAD_SHA" '{state:"OPEN",baseRefName:$base,headRefOid:$head,isCrossRepository:false}' ;;
+	'api repos/{owner}/{repo}/pulls/21') jq -n --arg base "$BASE" --arg head "$HEAD_SHA" '{state:"open",base:{ref:$base,repo:{id:1}},head:{sha:$head,repo:{id:1}}}' ;;
 	'pr merge 21 '* | 'api -X PUT repos/{owner}/{repo}/pulls/21/merge '*) touch "$HOME/merged"; echo '{"merged":true}' ;;
 	*) exit 1 ;;
 	esac

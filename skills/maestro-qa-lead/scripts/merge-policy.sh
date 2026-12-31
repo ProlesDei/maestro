@@ -32,14 +32,25 @@ check_merge_policy() {
 	maestro_checked_pr=$key
 }
 
-check_first_settings() {
+check_setup() {
 	(
+		branch=$1 oid=$2 head=$3
 		source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
-		! has "$1" || exit 0
-		git cat-file -e "$2^{commit}" 2>/dev/null ||
-			GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= "${base_remote:?}" "$2" >/dev/null 2>&1 </dev/null ||
-			die 6 "not merged: couldn't fetch head $2"
-		! has "$2" || die 8 "a person must merge the first ${conf:?}, leave the PR open"
+		holds_settings() { at "$1:" "${conf:?}"; [[ $? != 1 ]]; }
+		git cat-file -e "$head^{commit}" 2>/dev/null ||
+			GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= "${base_remote:?}" "$head" >/dev/null 2>&1 </dev/null ||
+			die 6 "not merged: couldn't fetch head $head"
+		holds_settings "$oid" || ! holds_settings "$head" ||
+			die 8 "a person must merge the first $conf, leave the PR open"
+		declared "$head:"
+		new=${base:-$branch}
+		[[ $new != "$branch" ]] || exit 0
+		if fork=$(git merge-base "$oid" "$head" 2>/dev/null); then
+			declared "$fork:"
+			[[ $base != "$new" ]] || exit 0
+		fi
+		! ask_default || [[ ${default:?} == "$branch" ]] || exit 0
+		die 8 "a person must merge the change of base branch to $new, leave the PR open"
 	) || exit
 }
 
@@ -54,5 +65,6 @@ check_pr_merge() {
 	jq -e --arg base "$branch" '.state == "OPEN" and .baseRefName == $base and .isCrossRepository == false' <<<"$view" >/dev/null ||
 		die 1 "expected an open PR in this repository targeting $branch"
 	check_merge_policy --commit "$oid"
-	check_first_settings "$oid" "$(jq -r .headRefOid <<<"$view")"
+	maestro_checked_head=$(jq -r .headRefOid <<<"$view")
+	check_setup "$branch" "$oid" "$maestro_checked_head"
 }

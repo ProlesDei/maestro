@@ -205,7 +205,7 @@ fetch_tip() {
 
 project_at() { bash "$base_scripts/setting.sh" get --commit "$1" Project; }
 check_merge() {
-	local branch=$1 source=$2 oid=${3-} f names='' ours theirs
+	local branch=$1 source=$2 oid=$3 f names='' ours theirs
 	if [ "$source" != "$conf" ]; then
 		for f in AGENTS.md CLAUDE.md; do
 			! at "$default_oid:" "$f" || names=$names$(noted 'Base branch')$'\n'
@@ -216,7 +216,6 @@ check_merge() {
 	[ "$branch" != "$default" ] || return 0
 	ours=$(project_at "$default_oid") || base_fail "can't read Project on $base_remote/$default"
 	[ -n "$ours" ] || return 0
-	[ -n "$oid" ] || { fetch_tip "$branch"; oid=$(tip_of "$branch"); }
 	theirs=$(project_at "$oid") || base_fail "can't read Project on $base_remote/$branch"
 	[ -z "$theirs" ] || [ "$ours" = "$theirs" ] ||
 		base_fail "$base_remote/$default and $base_remote/$branch declare different Project ids"
@@ -227,20 +226,23 @@ emit_base() {
 	[ -z "$given" ] || [ "$given" = "$branch" ] ||
 		base_fail "$given isn't the project's base branch; $branch is"
 	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
-	[ "$merge_target" != "$branch" ] || check_merge "$branch" "$source"
 	if [ -n "$pin" ]; then
 		if [ "$branch" != "$default" ]; then
 			[ "$pin" != --sandbox ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
 				base_fail "no $base_remote/$branch to read; run git fetch $base_remote $branch:refs/remotes/$base_remote/$branch"
 			if ! (fetch_tip "$branch"); then
-				[ "$pin" = --preflight ] || exit 9
+				case $pin in --preflight | --gate) ;; *) exit 9 ;; esac
 				echo "$branch -"
 				return 0
 			fi
 			oid=$(tip_of "$branch")
 		fi
 		[ -n "$oid" ] || base_fail "no $base_remote/$branch to read"
-		if [ "$pin" = --merge ]; then check_merge "$branch" "$source" "$oid"; else suffix=''; fi
+		case $pin in
+		--merge) check_merge "$branch" "$source" "$oid" ;;
+		--gate) [ "$merge_target" != "$branch" ] || check_merge "$branch" "$source" "$oid" ;;
+		*) suffix='' ;;
+		esac
 		echo "$branch $oid$suffix"
 	elif [ -z "$only" ]; then
 		echo "$branch $source$suffix"
@@ -365,7 +367,7 @@ resolve_base() {
 	local merge_target=''
 	case ${1-} in
 	--settings) only=1 ;;
-	--merge) if [ "$#" = 1 ]; then pin=$1; else merge_target=$2; fi ;;
+	--merge) if [ "$#" = 1 ]; then pin=$1; else pin=--gate merge_target=$2; fi ;;
 	--git-only) ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;

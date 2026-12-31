@@ -61,7 +61,7 @@ if [[ $remote != "$tested_base" ]]; then
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
 check_merge_policy --commit "$remote"
-check_first_settings "$remote" "$head"
+check_setup "$base" "$remote" "$head"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
 release_url=$(post_release_url "$trusted")
 merge_at_base() {

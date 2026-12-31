@@ -372,6 +372,31 @@ repair_merge() {
 	r bash "$qa/merge-gate.sh" --dry-run 1
 	t "merge-gate leaves the development repair to the owner with staging present" no_base "origin/trunk doesn't confirm"
 }
+base_change() {
+	local at
+	repo '' '' trunk development
+	m checkout -q development
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >"$s/m/.maestro/project.conf"
+	save integration
+	m push -q origin development
+	m checkout -q -B main trunk
+	echo 'Base branch: development' >>"$s/m/.maestro/project.conf"
+	save declares
+	m push -qf origin main
+	H=$(m rev-parse HEAD)
+	targets trunk
+	approve_head
+	for at in development trunk-only; do
+		if [ $at = development ]; then
+			m checkout -q development
+		else
+			rm -rf "$s/m"
+			git clone -q --single-branch -b trunk "file://$s/o.git" "$s/m"
+		fi
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "merge-gate leaves a new base branch to a person from a $at checkout" eval '[ "$rc" = 8 ] && no_base "change of base branch"'
+	done
+}
 branch_notes_scan() {
 	local i
 	repo 'Base branch: development' '' trunk
@@ -809,7 +834,7 @@ one_place() {
 
 cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_has_settings undeclared_default_one_answer
 	pr_names_itself_one_answer no_settings_one_answer no_answer no_answer_no_settings only_github_answers
-	unconfirmed_and_no_settings_on_trunk unconfirmed_integration escaped_declarations fetched_declarations repair_merge branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
+	unconfirmed_and_no_settings_on_trunk unconfirmed_integration escaped_declarations fetched_declarations repair_merge base_change branch_notes_scan invalid_name_on_trunk trunk_never_fetched only_the_pr_has_settings
 	base_has_notes_and_no_settings base_has_no_notes_and_no_settings trunk_unfetched_settings_on_development
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings

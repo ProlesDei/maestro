@@ -17,6 +17,7 @@ if [[ $* != "$want" ]]; then
     echo "expected gh $want, got gh $*" >> "$fixture/error"
     exit 99
 fi
+[[ ! -f $fixture/$n.run ]] || bash "$fixture/$n.run" >&2
 cat "$fixture/$n.out"
 exit "$(cat "$fixture/$n.rc")"
 STUB
@@ -381,20 +382,21 @@ gate() {
     name=${name#pr.sh merge: }
     start "merge-gate: $name"
     open "$H" OPEN "$target"
-    if [[ $expected != 6 ]]; then
-        reply 'api user --jq .login' reviewer
-        reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
-    fi
+    reply 'api user --jq .login' reviewer
+    reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
+    [[ -z ${during_comments-} ]] || echo "$during_comments" >"$fixture/$steps.run"
     git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
     verify "$expected" "$stdout" "$reason" "$scripts/merge-gate.sh" --dry-run 1
 }
 direct() {
     local fields=state,baseRefName,isCrossRepository,headRefOid
+    name=${name#pr.sh merge: }
+    name=${name#merge-gate: }
     start "pr.sh merge: $name"
     reply "pr view 1 --json $fields" "{\"headRefOid\":\"$H\",\"state\":\"OPEN\",\"baseRefName\":\"$target\",\"isCrossRepository\":false}"
-    [[ $1 != 0 ]] || reply "pr merge 1 --merge --match-head-commit $H" merged
+    [[ $1 != 0 ]] || reply "pr merge 1 --match-head-commit $H --merge${4+ $4}" merged
     git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
-    verify "$1" "$2" "$3" "$scripts/../../maestro-working-principles/scripts/pr.sh" merge 1 --merge --match-head-commit "$H"
+    verify "$1" "$2" "$3" "$scripts/../../maestro-working-principles/scripts/pr.sh" merge 1 --merge ${4-}
 }
 would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
 dev=$'Base branch: dev\nProject: one'
@@ -433,6 +435,16 @@ gate 0 "$would_merge" ''
 conflict 'settings name the base over the notes' 'Base branch: base' "$two" ''
 allowed
 
+conflict 'a project id that changes while the gate reads comments' "$dev" '' '' 'Project: one'
+git checkout -qf --detach "$tested"
+write_rules 'Project: two' '' ''
+changed_dev=$(git rev-parse HEAD)
+git checkout -qf --detach "$G"
+git push -q origin "$changed_dev:refs/heads/changed"
+during_comments="git --git-dir='$tmp/origin' update-ref refs/heads/dev $changed_dev"
+gate 6 '' 'different Project'
+during_comments=''
+
 # first_settings <name> [<file the PR adds>]: the base has no settings file or merge rule.
 first_settings() {
     git checkout -qf --detach "$G"
@@ -461,6 +473,56 @@ first_settings 'a repo with no settings file keeps merging'
 allowed
 direct 0 merged ''
 gate 0 "$would_merge" ''
+direct 0 merged '' "--match-head-commit $H"
+direct 1 '' "isn't the checked head" "--match-head-commit $G"
+direct 1 '' "isn't the checked head" "--match-head-commit=$G"
+
+# base_pr <name> <base files> <PR files>: each is a function that writes a tree.
+base_pr() {
+    git checkout -qf --detach "$G"
+    "$2"
+    git add -A
+    git commit -q --allow-empty -m base
+    tested=$(git rev-parse HEAD) default_tip=$tested target=base
+    "$3"
+    echo change >feature
+    git add -A
+    git commit -qm head
+    H=$(git rev-parse HEAD)
+    would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
+    git checkout -qf --detach "$tested"
+    git merge -q --no-ff "$H" -m merged
+    result=$(git rev-parse HEAD)
+    git checkout -qf --detach "$G"
+    git push -qf origin "$tested:refs/heads/rules" "$H:refs/heads/topic" "$result:refs/heads/result"
+    start "$1" "$tested"
+    open
+}
+settings() { rm -rf .maestro/project.conf; mkdir -p .maestro; printf 'Settings format: 2\n%s\n' "$1" >.maestro/project.conf; }
+plain() { settings 'Merged by: qa'; }
+names_dev() { settings $'Merged by: outside\nBase branch: dev'; }
+notes_dev() { echo 'Base branch: dev' >AGENTS.md; }
+names_base() { settings $'Merged by: qa\nBase branch: base'; }
+folder() { mkdir -p .maestro/project.conf; echo x >.maestro/project.conf/example; }
+nothing() { :; }
+base_pr 'a PR that adds the missing base branch to the settings' plain names_dev
+refused 8 'change of base branch'
+direct 8 '' 'change of base branch'
+gate 8 '' 'change of base branch'
+base_pr 'a PR that adds the missing base branch to the notes' plain notes_dev
+refused 8 'change of base branch'
+base_pr 'a PR that names the base it already targets' plain names_base
+allowed
+direct 0 merged ''
+gate 0 "$would_merge" ''
+base_pr 'a settings file that replaces a folder of that name' folder names_dev
+refused 8 'first .maestro/project.conf'
+direct 8 '' 'first .maestro/project.conf'
+gate 8 '' 'first .maestro/project.conf'
+base_pr 'a folder in place of the settings file on both sides' folder nothing
+allowed
+gate 0 "$would_merge" ''
+
 first_settings 'a setup PR whose head is not in this clone' .maestro/project.conf
 git clone -q --single-branch -b base "$tmp/origin" "$tmp/shallow"
 cd "$tmp/shallow"
