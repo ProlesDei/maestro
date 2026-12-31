@@ -44,7 +44,7 @@ case $host in
 ssh.github.com) host=github.com ;;
 github.com | *.github.com | *.ghe.com) ;;
 *) [ "$host" = "$(lower "${GH_HOST-}")" ] ||
-	GH_PROMPT_DISABLED=1 gh auth token --hostname "$host" >/dev/null 2>&1 ||
+	{ [[ ${3-} != --offline ]] && GH_PROMPT_DISABLED=1 gh auth token --hostname "$host" >/dev/null 2>&1; } ||
 	no "$base_remote is on $host, and gh has no login there" ;;
 esac
 path=${path%/}
