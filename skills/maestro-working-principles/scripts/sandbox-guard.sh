@@ -326,11 +326,13 @@ has_token() { # the value holds the entry with no letter, digit, _ or - next to 
 }
 
 same_host() { # the value names the entry's host, and its path or one under it
-	V=$1 E=$2 awk 'function split_url(s, part, hosts,    i, n) {
-			sub(/^[Jj][Dd][Bb][Cc]:/, "", s); sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
+	V=$1 E=$2 awk 'function split_url(s, part, hosts,    i, n, jdbc) {
+			jdbc = sub(/^[Jj][Dd][Bb][Cc]:[A-Za-z0-9+.:-]*:\/\//, "", s)
+			sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
 			i = index(s, "/"); if (i) { part[2] = substr(s, i); s = substr(s, 1, i - 1) } else part[2] = ""
 			sub(/\/+$/, "", part[2])
 			n = split(tolower(s), hosts, ",")
+			if (!jdbc && s ~ /@/) for (i = 1; hosts[i] !~ /@/; i++) hosts[i] = ""
 			for (i = 1; i <= n; i++) { sub(/^.*@/, "", hosts[i]); sub(/:[0-9]*$/, "", hosts[i]) }
 			return n
 		}
@@ -369,6 +371,13 @@ check_value() {
 	for entry in "${prod[@]}"; do
 		k=$((k + 1))
 		hit=
+		case $entry in
+			./* | ../*)
+				say "refused $name: Production data entry $k is relative; use an absolute path"
+				bad=1
+				continue
+				;;
+		esac
 		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
 			hit=1
 		elif { entry_path "$entry" || file_uri "$entry"; } && reaches_entry "$val" "$entry" "$account"; then
