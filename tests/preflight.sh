@@ -170,3 +170,43 @@ git push -q origin HEAD:refs/heads/notes
 run 0
 has 'invalid branch'
 echo 'ok: preflight base ancestry and sync-main refusal before merge'
+
+git init -q --bare -b main "$tmp/fresh.git"
+git init -q -b main "$tmp/fresh"
+cd "$tmp/fresh"
+git remote add origin "$tmp/fresh.git"
+echo 'Base branch: dev' >AGENTS.md
+git add AGENTS.md
+git commit -qm notes
+git push -q origin main main:dev
+git commit -qm promotion --allow-empty
+git push -q origin main
+run 0
+has 'main-only commits on this branch. Start a fresh branch with git checkout -b <new-branch>'
+lacks 'cherry-pick'
+git checkout -qb work origin/dev
+git commit -qm work --allow-empty
+run 0
+lacks 'main-only'
+echo 'ok: a fresh main starts from the work branch with no commits to cherry-pick'
+mkdir .maestro
+printf 'Settings format: 2\nProject: sample\n' >.maestro/project.conf
+git checkout -q main
+echo 'Base branch: development' >AGENTS.md
+git add AGENTS.md .maestro
+git commit -qm settings
+git push -q origin main
+run 0
+has 'base=development'
+has 'origin has no branch development; push it first'
+lacks 'SETTINGS ERROR'
+lacks 'to read .maestro/project.conf'
+status=0
+out=$(bash "$scripts/setting.sh" rules 2>&1) || status=$?
+[[ $status == 9 ]]
+has 'origin has no branch development; push it first'
+git remote set-url origin "$tmp/fresh-gone.git"
+out=$(bash -c 'source "$1" && fetch_tip development' _ "$scripts/resolve-base.sh" 2>&1) || true
+has "can't fetch origin/development; run git fetch"
+lacks 'has no branch'
+echo 'ok: a missing work branch asks for a push, and a failed fetch does not'

@@ -48,8 +48,10 @@ if [[ $rc == 0 ]]; then
 	resolved=${found##*$'\n'}
 	warn_lines <<<"${found%"$resolved"}"
 	base=${resolved%% *} sha=${resolved#* }
-	bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
-	rc=${PIPESTATUS[0]}
+	if [[ $sha != - || -n $(tip_of "$base") ]]; then
+		bash "$scripts/setting.sh" check --base "$base" 2>&1 >/dev/null | warn_lines
+		rc=${PIPESTATUS[0]}
+	fi
 else
 	warn_lines <<<"$found"
 fi
