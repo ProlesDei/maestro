@@ -62,6 +62,7 @@ if [ -n "$ssh" ] && real=$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" {p
 fi
 host=$(lower "$host")
 [[ $host != ssh.github.com ]] || host=github.com
+while [[ $path == /* ]]; do path=${path#/}; done
 path=${path%/}
 path=${path%.git}
 [[ $path =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || no "cannot identify $base_remote's repository"

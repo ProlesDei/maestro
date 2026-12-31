@@ -81,14 +81,20 @@ check_setup() {
 
 check_first_outside() {
 	(
-		branch=$1 oid=$2 head=$3 maestro_merge_rules=''
+		branch=$1 oid=$2 head=$3 rules='' outside=''
 		source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
 		tree=$(git merge-tree --write-tree "$oid" "$head" 2>/dev/null) || tree=$head
 		for f in "${conf:?}" AGENTS.md CLAUDE.md; do
-			! at "$tree:" "$f" || maestro_merge_rules+=$(noted 'Merged by')$'\n'
+			! at "$tree:" "$f" || rules+=$(noted 'Merged by')$'\n'
 		done
-		(enforce_merge_rules) 2>/dev/null
-		[[ $? == 8 ]] || exit 0
+		while IFS= read -r maestro_merge_rules; do
+			(enforce_merge_rules) 2>/dev/null
+			case $? in
+			8) outside=1 ;;
+			9) die 9 "the merge would add an invalid Merged by rule, leave the PR open" ;;
+			esac
+		done <<<"$rules"
+		[[ -n $outside ]] || exit 0
 		! ask_default || [[ ${default:?} == "$branch" ]] || exit 0
 		die 8 "a person must merge the first Merged by: outside, leave the PR open"
 	) || exit

@@ -100,6 +100,10 @@ if [[ -n ${HELPER-} ]]; then
 		echo edited ;;
 	'pr view 21 '*) jq -n --arg base "$BASE" --arg head "$HEAD_SHA" '{state:"OPEN",baseRefName:$base,headRefOid:$head,isCrossRepository:false}' ;;
 	'api repos/{owner}/{repo}/pulls/21') jq -n --arg base "$BASE" --arg head "$HEAD_SHA" '{state:"open",base:{ref:$base,repo:{id:1}},head:{sha:$head,repo:{id:1}}}' ;;
+	'pr create --fill --no-maintainer-edit --title -Release' | 'pr create --fill --dry-run' | \
+	"pr close 1 --comment https://$FORGE/team/other/pull/2 replaces this" | 'pr list --search https://example.com')
+		[[ $# == "$COUNT" ]] || exit 1; echo preserved ;;
+	'pr merge 21 --disable-auto') echo disabled ;;
 	'pr merge 21 '* | 'api -X PUT repos/{owner}/{repo}/pulls/21/merge '*) touch "$HOME/merged"; echo '{"merged":true}' ;;
 	*) exit 1 ;;
 	esac
@@ -444,6 +448,27 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	expect 10 bash "$wp/pr.sh" create -BRelease --title Update -R team/other
 	[[ ! -e $tmp/called ]]
 	echo 'ok: create preserves dash-prefixed titles and attached bases while rejecting bundled repo overrides'
+	COUNT=6 expect 0 bash "$wp/pr.sh" create --fill --no-maintainer-edit --title -Release
+	COUNT=4 expect 0 bash "$wp/pr.sh" create --fill --dry-run
+	COUNT=5 expect 0 bash "$wp/pr.sh" close 1 --comment "https://$FORGE/team/other/pull/2 replaces this"
+	COUNT=4 expect 0 bash "$wp/pr.sh" list --search https://example.com
+	grep -qx preserved "$tmp/out"
+	rm "$tmp/called"
+	expect 10 bash "$wp/pr.sh" close --comment "$LINK" "$LINK"
+	expect 10 bash "$wp/pr.sh" close 1 --comment "$LINK" -dR team/other
+	expect 10 bash "$wp/pr.sh" list --search https://example.com --repo team/other
+	expect 10 bash "$wp/pr.sh" list --unknown --search --repo=team/other
+	expect 10 bash "$wp/pr.sh" list -xvalue -R team/other
+	[[ ! -e $tmp/called ]]
+	echo 'ok: flags consume their values, free text can hold a URL and overrides are still refused'
+	expect 0 bash "$wp/pr.sh" merge 21 --disable-auto
+	grep -qx disabled "$tmp/out"
+	expect 8 bash "$wp/pr.sh" merge 21 --merge --body --disable-auto
+	expect 8 bash "$wp/pr.sh" merge 21 --merge --disable-auto --disable-auto=false
+	expect 8 bash "$wp/pr.sh" merge 21 --merge --unknown --disable-auto
+	[[ ! -e $tmp/merged ]]
+	rm "$tmp/called"
+	echo 'ok: --disable-auto skips the merge policy and cannot hide a merge'
 	expect 0 bash "$wp/pr.sh" edit 21 --body "$LINK" --title "$LINK"
 	grep -qx edited "$tmp/out"
 	expect 0 bash "$wp/pr.sh" edit "https://$FORGE/team/origin/pull/21" -b "$LINK" -t "$LINK"

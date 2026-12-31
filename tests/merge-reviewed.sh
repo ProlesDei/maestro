@@ -628,6 +628,11 @@ first_outside() {
 first_outside 'a PR that adds the first owner-only rule to legacy settings' legacy owner_settings
 first_outside 'a PR that adds the first owner-only rule to AGENTS.md' nothing owner_agents
 first_outside 'a PR that adds the first owner-only rule to CLAUDE.md' plain owner_claude
+owner_after_invalid() { echo 'Merged by: owner' >AGENTS.md; owner_claude; }
+base_pr 'a PR that adds an invalid merge rule before an owner-only one' plain owner_after_invalid
+refused 9 'invalid Merged by rule'
+direct 9 '' 'invalid Merged by rule'
+gate 9 '' 'invalid Merged by rule'
 base_pr 'a PR that adds an owner-only rule for machines with a marker this one lacks' plain owner_marker
 allowed
 direct 0 merged ''

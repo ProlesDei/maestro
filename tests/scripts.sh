@@ -773,6 +773,12 @@ for u in https://github.com/o/r.git git@github.com:o/r.git ssh://git@ssh.github.
 	case $u in *corp*) codeh=0 ;; *) codeh=$code ;; esac
 	if [ "$got$ghost" = "$code$codeh" ]; then ok "on-github: $u exits $code, $codeh with GH_HOST"; else bad "on-github: $u exits $got, $ghost; want $code, $codeh"; fi
 done
+for u in git@github.com:/o/r.git ssh://git@github.com//o/r.git https://github.com//o/r.git; do
+	git -C "$s/gl" remote set-url origin "$u"
+	got=$(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls bash "$og" x --repo 2>&1)
+	pinned=$(cd "$s/gl" && PATH=$s/glbin:$PATH GH_CALLS=$s/calls GH_REPO=o/r bash "$og" x --repo 2>&1)
+	if [ "$got $pinned" = 'github.com/o/r github.com/o/r' ]; then ok "on-github: $u is o/r"; else bad "on-github: $u gives $got, $pinned with GH_REPO"; fi
+done
 
 [ "$fail" = 0 ] && echo "ok: scripts"
 exit "$fail"

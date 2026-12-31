@@ -124,62 +124,102 @@ maestro_rest_merge() {
 	fi
 }
 
+maestro_pr_flag() {
+	local takes='' switches=''
+	case "$1 $2" in
+	'review --comment') echo switch; return ;;
+	*' --'*)
+		case ${2#--} in
+		add-assignee | add-label | add-project | add-reviewer | app | assignee | attach | author | author-email | \
+		base | body | body-file | branch | color | comment | exclude | head | interval | jq | json | label | limit | \
+		match-head-commit | milestone | project | reason | recover | remove-assignee | remove-label | \
+		remove-project | remove-reviewer | reviewer | search | state | subject | template | title | worktree)
+			echo value ;;
+		admin | allow-escape-sequences | approve | auto | comments | conflict-status | create-if-none | \
+		delete-branch | delete-last | detach | disable-auto | draft | dry-run | edit-last | editor | fail-fast | \
+		fill | fill-first | fill-verbose | force | help | merge | name-only | no-maintainer-edit | patch | rebase | \
+		recurse-submodules | remove-milestone | request-changes | required | squash | undo | watch | web | yes)
+			echo switch ;;
+		esac
+		return ;;
+	esac
+	case $1 in
+	create | new) takes=aBbFHlmprTt switches=defw ;;
+	list | ls) takes=aABHlLqsSt switches=dw ;;
+	status) takes=qt switches=c ;;
+	checkout | co) takes=b switches=f ;;
+	checks) takes=iqt switches=w ;;
+	close) takes=c switches=d ;;
+	reopen) takes=c ;;
+	comment) takes=bF switches=ew ;;
+	diff) takes=e switches=w ;;
+	edit) takes=BbFmt ;;
+	lock) takes=r ;;
+	merge) takes=AbFt switches=dmrs ;;
+	revert) takes=bFt switches=d ;;
+	review) takes=bF switches=acr ;;
+	view) takes=qt switches=cw ;;
+	esac
+	case $2 in
+	-[$takes]) echo value ;;
+	-[h$switches]) echo switch ;;
+	esac
+}
+
 maestro_pr() (
 	set -o pipefail
 	maestro_pin_github pr || return
 	[[ $# -gt 0 ]] || { echo 'usage: pr.sh view|list|create|edit|diff|checks|merge ...' >&2; return 2; }
-	local arg url number repo value='' ambiguous='' merge_base=''
+	local arg url number repo value='' ambiguous='' merge_base='' flags kind disarm=''
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
-	for arg in "$@"; do
-		if [[ ( $1 == create || $1 == edit ) && ( $value == --title || $value == -t || $value == --body || $value == -b ) ]]; then
-			value=
-			continue
-		fi
-		if [[ $1 == edit && $arg == -m?* ]] ||
-			[[ $1 == create && ( $arg =~ ^-[defw]+$ || $arg =~ ^-[defw]*[aBbFHlmprtT].+ ) ]]; then
-			value=''
-			ambiguous=''
-			continue
-		fi
-		if [[ $arg == --repo || $arg == --repo=* || $arg =~ ^-[a-zA-Z]*R ]]; then
-			if [[ -n $value && $arg == -R?* && $arg != -R=* && $arg != */* ]]; then
-				value=
-				continue
-			fi
-			if [[ $arg == -[tb]?* && ( $1 == create || $1 == edit ) ]]; then
-				value=
-				continue
-			fi
-			echo 'pr.sh: repository overrides are not allowed' >&2
-			return 10
-		fi
+	for arg in "${@:2}"; do
 		if [[ -n $value ]]; then value=; continue; fi
-		if [[ $1 != create && $arg =~ ^[[:alpha:]]+:// ]]; then
-			url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
-			repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
-			number=${url##*/}
-			if [[ -z ${GH_REPO-} || $arg != "${2-}" || ! $number =~ ^[0-9]+$ || $url != "https://$repo/pull/$number" ]]; then
-				echo 'pr.sh: PR URL must match the settings remote' >&2
+		flags=
+		case $arg in
+		--repo | --repo=*) flags=R ;;
+		--disable-auto=*) ambiguous='' disarm=no ;;
+		--*=*) ambiguous= ;;
+		--*)
+			case $(maestro_pr_flag "$1" "$arg") in
+			value) [[ -n $ambiguous ]] || value=1 ;;
+			switch)
+				[[ $arg != --disable-auto || -n $ambiguous$disarm ]] || disarm=yes
+				ambiguous= ;;
+			*) ambiguous=1 ;;
+			esac ;;
+		-?*) flags=${arg#-} ;;
+		*)
+			ambiguous=
+			if [[ $1 != create && $1 != new && $arg =~ ^[[:alpha:]]+:// ]]; then
+				url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
+				repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
+				number=${url##*/}
+				if [[ -z ${GH_REPO-} || $arg != "${2-}" || ! $number =~ ^[0-9]+$ || $url != "https://$repo/pull/$number" ]]; then
+					echo 'pr.sh: PR URL must match the settings remote' >&2
+					return 10
+				fi
+				set -- "$1" "$number" "${@:3}"
+			fi ;;
+		esac
+		while [[ -n $flags ]]; do
+			kind=$(maestro_pr_flag "$1" "-${flags:0:1}")
+			if [[ $flags == R* || ( -z $kind && $flags == *R* ) ]]; then
+				echo 'pr.sh: repository overrides are not allowed' >&2
 				return 10
 			fi
-			set -- "$1" "$number" "${@:3}"
-		fi
-		case $arg in
-		--title | -t | --body | -b | --body-file | -F | --base | -B | --head | --state | --limit | --json | --jq | -q | \
-		--add-label | --remove-label | --add-assignee | --remove-assignee | --add-project | --remove-project | \
-		--add-reviewer | --remove-reviewer | --attach | --milestone | --match-head-commit | --author-email | -A | --subject)
-			[[ -n $ambiguous ]] || value=$arg ;;
-		--*=* | -[bBtF]?* | --remove-milestone | --draft | --fill | -f | --fill-first | --fill-verbose | \
-		--dry-run | --no-maintainer-edit | --editor | --web | \
-		--merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
-			ambiguous= ;;
-		-m) if [[ $1 == merge ]]; then ambiguous=; elif [[ -z $ambiguous ]]; then value=1; fi ;;
-		-*) ambiguous=1 ;;
-		*) ambiguous= ;;
-		esac
+			flags=${flags:1}
+			if [[ $kind == switch ]]; then ambiguous=; continue; fi
+			if [[ -z $kind ]]; then ambiguous=1
+			elif [[ -n $flags ]]; then ambiguous=
+			elif [[ -z $ambiguous ]]; then value=1
+			fi
+			break
+		done
 	done
 	if [[ $1 == merge ]]; then
 		[[ ${2-} =~ ^[0-9]+$ ]] || return 2
+	fi
+	if [[ $1 == merge && $disarm != yes ]]; then
 		die() { echo "pr.sh: $2" >&2; exit "$1"; }
 		source "$maestro_scripts/../../maestro-qa-lead/scripts/merge-policy.sh" || return
 		local maestro_checked_head=''
