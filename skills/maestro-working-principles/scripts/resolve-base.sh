@@ -225,7 +225,8 @@ emit_base() {
 			oid=$(tip_of "$branch")
 		fi
 		[ -n "$oid" ] || base_fail "no $base_remote/$branch to read"
-		echo "$branch $oid"
+		[ "$pin" = --merge ] || suffix=''
+		echo "$branch $oid$suffix"
 	elif [ -z "$only" ]; then
 		echo "$branch $source$suffix"
 	elif [ -n "$suffix" ]; then
@@ -363,7 +364,7 @@ resolve_base() {
 	local merge_head='' merge_target='' unconfirmed=''
 	case ${1-} in
 	--settings) only=1 ;;
-	--merge) merge_head=$2 merge_target=$3 ;;
+	--merge) if [ "$#" = 1 ]; then pin=$1; else merge_head=$2 merge_target=$3; fi ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;
@@ -400,10 +401,10 @@ check_base_confirmation() ( resolve_base >/dev/null )
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
-	0: | 1:--settings | 1:--rules) ;;
-	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules]' >&2; exit 2 ;;
+	0: | 1:--settings | 1:--rules | 1:--merge) ;;
+	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge]' >&2; exit 2 ;;
 	1:*) valid_branch "$1" || { echo "base-branch: invalid base branch: $1" >&2; exit 2; } ;;
-	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules]' >&2; exit 2 ;;
+	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge]' >&2; exit 2 ;;
 	esac
 	resolve_base "$@"
 fi
