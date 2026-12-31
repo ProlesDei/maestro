@@ -32,6 +32,17 @@ check_merge_policy() {
 	maestro_checked_pr=$key
 }
 
+check_first_settings() {
+	(
+		source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
+		! has "$1" || exit 0
+		git cat-file -e "$2^{commit}" 2>/dev/null ||
+			GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= "${base_remote:?}" "$2" >/dev/null 2>&1 </dev/null ||
+			die 6 "not merged: couldn't fetch head $2"
+		! has "$2" || die 8 "a person must merge the first ${conf:?}, leave the PR open"
+	) || exit
+}
+
 check_pr_merge() {
 	local trusted branch oid view key
 	if [[ -n ${maestro_checked_pr-} ]] && key=$(merge_policy_key "$1") && [[ $key == "$maestro_checked_pr" ]]; then
@@ -39,8 +50,9 @@ check_pr_merge() {
 	fi
 	trusted=$(bash "$2/resolve-base.sh" --merge) || return 9
 	read -r branch oid _ <<<"$trusted"
-	view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository) || die 6 "couldn't read PR $1"
+	view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository,headRefOid) || die 6 "couldn't read PR $1"
 	jq -e --arg base "$branch" '.state == "OPEN" and .baseRefName == $base and .isCrossRepository == false' <<<"$view" >/dev/null ||
 		die 1 "expected an open PR in this repository targeting $branch"
 	check_merge_policy --commit "$oid"
+	check_first_settings "$oid" "$(jq -r .headRefOid <<<"$view")"
 }

@@ -61,12 +61,7 @@ if [[ $remote != "$tested_base" ]]; then
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
 check_merge_policy --commit "$remote"
-if ! has "$remote"; then
-	git cat-file -e "$head^{commit}" 2>/dev/null ||
-		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= "$base_remote" "$head" >/dev/null 2>&1 </dev/null ||
-		die 6 "not merged: couldn't fetch head $head"
-	! has "$head" || die 8 "a person must merge the first ${conf:?}, leave the PR open"
-fi
+check_first_settings "$remote" "$head"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
 release_url=$(post_release_url "$trusted")
 merge_at_base() {

@@ -223,16 +223,11 @@ check_merge() {
 }
 
 emit_base() {
-	local branch=$1 source=$2 suffix=${3-} oid=$default_oid repair
-	if [ -n "$unconfirmed" ]; then
-		repair=$(merged_base) || repair=''
-		[[ -n $repair && "$unconfirmed " == *" $repair "* ]] ||
-			base_fail "$base_remote/$default doesn't confirm a base; add a Base branch: line naming one of$unconfirmed"
-	fi
+	local branch=$1 source=$2 suffix=${3-} oid=$default_oid
 	[ -z "$given" ] || [ "$given" = "$branch" ] ||
 		base_fail "$given isn't the project's base branch; $branch is"
 	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
-	[ -z "$merge_head" ] || [ "$merge_target" != "$branch" ] || check_merge "$branch" "$source"
+	[ "$merge_target" != "$branch" ] || check_merge "$branch" "$source"
 	if [ -n "$pin" ]; then
 		if [ "$branch" != "$default" ]; then
 			[ "$pin" != --sandbox ] || [ -z "$suffix" ] || [ -n "$(tip_of "$branch")" ] ||
@@ -289,21 +284,7 @@ declaration_tips() (
 			}' <(printf '%s\n' "$refs") -
 )
 
-merged_base() {
-	local tree
-	git cat-file -e "$merge_head^{commit}" 2>/dev/null ||
-		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= \
-			"$base_remote" "$merge_head" >/dev/null 2>&1 </dev/null || return 1
-	tree=$(git merge-tree --write-tree "$default_oid" "$merge_head" 2>/dev/null) || return 1
-	declared "$tree:"
-	[ -z "$broken" ] && printf '%s\n' "$base"
-}
-
 require_confirmation() {
-	if [ -n "$merge_head" ] && [ "$merge_target" = "$default" ]; then
-		[[ "$unconfirmed " == *" $base "* ]] || unconfirmed="$unconfirmed $base"
-		return 0
-	fi
 	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
 }
 
@@ -381,10 +362,10 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
-	local merge_head='' merge_target='' unconfirmed=''
+	local merge_target=''
 	case ${1-} in
 	--settings) only=1 ;;
-	--merge) if [ "$#" = 1 ]; then pin=$1; else merge_head=$2 merge_target=$3; fi ;;
+	--merge) if [ "$#" = 1 ]; then pin=$1; else merge_target=$2; fi ;;
 	--git-only) ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;

@@ -378,6 +378,7 @@ allowed() {
 }
 gate() {
     local expected=$1 stdout=$2 reason=$3 view='pr view 1 --json state,headRefOid,baseRefName,isCrossRepository,mergeCommit'
+    name=${name#pr.sh merge: }
     start "merge-gate: $name"
     open "$H" OPEN "$target"
     if [[ $expected != 6 ]]; then
@@ -387,6 +388,14 @@ gate() {
     git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
     verify "$expected" "$stdout" "$reason" "$scripts/merge-gate.sh" --dry-run 1
 }
+direct() {
+    local fields=state,baseRefName,isCrossRepository,headRefOid
+    start "pr.sh merge: $name"
+    reply "pr view 1 --json $fields" "{\"headRefOid\":\"$H\",\"state\":\"OPEN\",\"baseRefName\":\"$target\",\"isCrossRepository\":false}"
+    [[ $1 != 0 ]] || reply "pr merge 1 --merge --match-head-commit $H" merged
+    git --git-dir="$tmp/origin" update-ref refs/heads/base "$default_tip"
+    verify "$1" "$2" "$3" "$scripts/../../maestro-working-principles/scripts/pr.sh" merge 1 --merge --match-head-commit "$H"
+}
 would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
 dev=$'Base branch: dev\nProject: one'
 
@@ -395,6 +404,7 @@ refused 9 'different Project'
 gate 6 '' 'different Project'
 conflict 'the same project id on both branches' "$dev" '' '' 'Project: one'
 allowed
+direct 0 merged ''
 gate 0 "$would_merge" ''
 conflict 'a project id on the default branch only' "$dev" '' '' 'Merged by: qa'
 allowed
@@ -433,7 +443,8 @@ first_settings() {
     fi
     echo change >feature
     git commit -qam 'first settings'
-    H=$(git rev-parse HEAD) target=base tested=$G
+    H=$(git rev-parse HEAD) target=base tested=$G default_tip=$G
+    would_merge="gh pr merge 1 --merge --delete-branch --match-head-commit $H"
     git checkout -q --detach "$G"
     git merge -q --no-ff "$H" -m merged
     result=$(git rev-parse HEAD)
@@ -444,8 +455,12 @@ first_settings() {
 }
 first_settings 'the PR that adds the first settings file' .maestro/project.conf
 refused 8 'first .maestro/project.conf'
+direct 8 '' 'first .maestro/project.conf'
+gate 8 '' 'first .maestro/project.conf'
 first_settings 'a repo with no settings file keeps merging'
 allowed
+direct 0 merged ''
+gate 0 "$would_merge" ''
 first_settings 'a setup PR whose head is not in this clone' .maestro/project.conf
 git clone -q --single-branch -b base "$tmp/origin" "$tmp/shallow"
 cd "$tmp/shallow"

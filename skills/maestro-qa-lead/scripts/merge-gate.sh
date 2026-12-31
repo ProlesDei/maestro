@@ -54,7 +54,7 @@ head=$(jq -r .headRefOid <<<"$view")
 [[ $head =~ ^[0-9a-f]{40}$ ]] || die 6 "gh gave PR $pr no head sha"
 target=$(jq -r 'select(.state == "OPEN" and .isCrossRepository == false) | .baseRefName' <<<"$view")
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh"
-trusted=$(resolve_base --merge "$head" "$target") || {
+trusted=$(resolve_base --merge "$target") || {
 	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
 	die 6 "no trusted base branch"
 }
@@ -145,6 +145,7 @@ jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author
 	die 6 "jq couldn't read PR $pr's escalations"
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
 check_merge_policy --base "$main"
+check_first_settings "$(tip_of "$main")" "$head"
 cmd=(merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then
 	maestro_pr_command "${cmd[@]}"

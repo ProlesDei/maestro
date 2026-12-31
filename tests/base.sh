@@ -329,7 +329,7 @@ fetched_declarations() {
 	t "review can confirm the self-named base on trunk" line stop=none
 	approve_head
 	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge dry run accepts the repair on trunk" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	t "merge-gate leaves the repair on trunk to the owner" no_base "origin/trunk doesn't confirm"
 	targets development
 	r bash "$qa/merge-gate.sh" --dry-run 1
 	t "the repair cannot target development" eval '[ "$rc" != 0 ] && quiet'
@@ -344,7 +344,7 @@ fetched_declarations() {
 repair_merge() {
 	repo '' '' development
 	m checkout -q development
-	echo 'Base branch: development' >>"$s/m/.maestro/project.conf"
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >>"$s/m/.maestro/project.conf"
 	save integration
 	m push -q origin development
 	m checkout -q trunk
@@ -354,16 +354,14 @@ repair_merge() {
 	t "an unrelated PR on trunk still needs a confirmed base" no_base "origin/trunk doesn't confirm"
 	m checkout -q main
 	mkdir -p "$s/m/.maestro"
-	echo 'Base branch: development' >"$s/m/.maestro/project.conf"
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >"$s/m/.maestro/project.conf"
 	save repair
 	m push -q origin main
 	H=$(m rev-parse HEAD)
 	targets trunk
-	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "the repair needs fresh verdicts" eval '[ "$rc" = 1 ] && quiet && err "action=review"'
 	approve_head
 	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge dry run accepts the settings repair" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	t "merge-gate leaves an owner-only repo's settings PR to the owner" no_base "origin/trunk doesn't confirm"
 	m checkout -qb staging trunk
 	echo 'Base branch: staging' >"$s/m/AGENTS.md"
 	save staging
@@ -372,7 +370,7 @@ repair_merge() {
 	r bash "$prep" 1 trunk
 	t "review accepts the development repair with staging present" eval '[ "$rc" = 0 ] && line stop=none'
 	r bash "$qa/merge-gate.sh" --dry-run 1
-	t "merge dry run accepts the development repair with staging present" eval '[ "$rc" = 0 ] && line "gh pr merge 1 --merge --delete-branch --match-head-commit $H"'
+	t "merge-gate leaves the development repair to the owner with staging present" no_base "origin/trunk doesn't confirm"
 }
 branch_notes_scan() {
 	local i
