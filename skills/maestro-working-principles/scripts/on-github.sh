@@ -7,19 +7,22 @@
 # settings remote or cannot be verified. Stop and fix GH_REPO.
 set -u
 name=${1:-maestro}
-no() { echo "$name: not on GitHub: $1; do this step by hand" >&2; exit 7; }
 refuse_repo() { echo "$name: refused: $1. Unset or fix GH_REPO before retrying." >&2; exit 10; }
-require_gh() { command -v gh >/dev/null 2>&1 || no "gh isn't installed"; }
+no() {
+	[[ -z ${GH_REPO+x} ]] || refuse_repo "cannot verify GH_REPO ($1)"
+	echo "$name: not on GitHub: $1; do this step by hand" >&2
+	exit 7
+}
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 scripts=${BASH_SOURCE[0]%/*}
 [[ $scripts != "${BASH_SOURCE[0]}" ]] || scripts=.
 "$BASH" "$scripts/workflow.sh" github || exit
-[[ -n ${GH_REPO-} ]] || require_gh
+command -v gh >/dev/null 2>&1 || no "gh isn't installed"
 base_remote=
 source "$scripts/resolve-base.sh"
 unverified() {
-	[[ -z ${GH_REPO-} ]] || refuse_repo "cannot verify GH_REPO against $base_remote"
+	[[ -z ${GH_REPO+x} ]] || refuse_repo "cannot verify GH_REPO against $base_remote"
 	[[ $(git remote 2>/dev/null) != *$'\n'* ]] || no "cannot select a GitHub repository for $base_remote"
 	exit 0
 }
@@ -39,13 +42,12 @@ host=$(lower "$host")
 [[ $host != ssh.github.com ]] || host=github.com
 path=${path%/}
 path=${path%.git}
-if [[ -n ${GH_REPO-} ]]; then
+[[ $path =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || no "cannot identify $base_remote's repository"
+if [[ -n ${GH_REPO+x} ]]; then
 	target=$GH_REPO
 	[[ $target == */*/* ]] || target=${GH_HOST:-github.com}/$target
 	[[ $(lower "$target") == "$(lower "$host/$path")" ]] || refuse_repo "GH_REPO differs from $base_remote"
-	require_gh
 fi
-[[ $path =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || no "cannot identify $base_remote's repository"
 case $host in
 github.com | *.github.com | *.ghe.com) ;;
 *) [ "$host" = "$(lower "${GH_HOST-}")" ] ||
