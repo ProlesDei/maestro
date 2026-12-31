@@ -488,6 +488,13 @@ if [ $? = 1 ] && grep -q 'no file' "$s/err"; then ok "stats-summary: exit 1 with
 # sandbox-guard.sh: a run reaches no declared production data.
 sg=$repo/skills/maestro-working-principles/scripts/sandbox-guard.sh
 git init -q "$s/sg" && mkdir -p "$s/prod/db" "$s/sg/sub" && ln -s "$s/prod" "$s/plink"
+: >"$s/prod/live"
+ln -s "$s/prod/live" "$s/alias"
+ln -s ../../alias "$s/sg/sub/chain"
+ln -s ../../prod/db "$s/sg/sub/link"
+ln -s ../prod/future "$s/sg/future"
+ln -s loop "$s/sg/sub/loop"
+ln -s "$s/sg/sub" "$s/safe"
 git -C "$s/sg" remote add origin .
 save_lists() { git -C "$s/sg" add -A && git -C "$s/sg" commit -qm lists; }
 printf -- '- Sandbox env: `APP_DATA` DB_URL\nProduction data: %s/prod db.example.invalid/app s3://prod-bucket\n' "$s" >"$s/sg/AGENTS.md"
@@ -497,6 +504,10 @@ unset APP_DATA DB_URL DATA_DIR
 tmpd=$(mktemp -d)
 for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/prod|zz9" "a relative path into production|../../prod/db|zz9" \
 	"a symlink into production|$s/plink/x|zz9" "a path holding production|$s|zz9" "~ holding production|~|zz9" \
+	"a file symlink|$s/alias|zz9" "a relative symlink chain|chain|zz9" "a dangling file symlink|../future|zz9" \
+	"a directory symlink followed by ..|link/../live|zz9" "a symlink loop|./loop|zz9" \
+	"a file URI through a symlink|file://$s/alias|zz9" "an encoded file URI|file://$s/%70rod/live|zz9" \
+	"a file URI with a host|FILE://localhost$s/pr%6Fd%2Flive?mode=ro#x|zz9" \
 	"a production database URL|$tmpd|postgres://u@db.example.invalid/app?ssl=1" \
 	"a production database URL with a port|$tmpd|postgresql://u:pw@DB.example.invalid:5432/app?sslmode=require" \
 	"a production database URL with a port and no scheme|$tmpd|db.example.invalid:5432/app" "a production bucket|$tmpd|s3://prod-bucket/k"; do
@@ -505,6 +516,10 @@ for case in "a path inside production|$s/prod/new|zz9" "the production path|$s/p
 	if [ $? = 1 ] && ! grep -q RAN "$s/out" && last "sandbox: refused" && grep -q 'Production data entry' "$s/err" &&
 		! grep -qF -e "$a" -e "$d" "$s/err"; then ok "sandbox-guard: refuses $name"; else bad "sandbox-guard: refuses $name"; fi
 done
+sgr APP_DATA="file://$s/safe/new%20file" DB_URL=zz9 bash "$sg" -- echo RAN
+if [ $? = 0 ] && grep -qx RAN "$s/out" && last "sandbox: ok APP_DATA DB_URL"; then
+	ok "sandbox-guard: passes a file URI through a safe symlink"
+else bad "sandbox-guard: passes a file URI through a safe symlink"; fi
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
 if [ $? = 1 ] && ! grep -q RAN "$s/out" && grep -qx 'sandbox: unset DB_URL' "$s/err" && last "sandbox: refused"; then
 	ok "sandbox-guard: refuses an unset var"
@@ -517,6 +532,12 @@ sgr APP_DATA="$tmpd/data" DB_URL="postgres://localhost/app_test" bash "$sg" -- s
 if [ $? = 7 ] && grep -qx RAN "$s/out" && grep -qx 'sandbox: ok APP_DATA DB_URL' "$s/err"; then
 	ok "sandbox-guard: runs the command on a temp dir and passes its exit code"
 else bad "sandbox-guard: runs the command on a temp dir and passes its exit code"; fi
+printf 'Sandbox env: APP_DATA\nProduction data: file://%s/%%61lias\n' "$s" >"$s/sg/AGENTS.md"
+save_lists
+sgr APP_DATA="$s/prod/live" bash "$sg" -- echo RAN
+if [ $? = 1 ] && [ ! -s "$s/out" ] && last "sandbox: refused"; then
+	ok "sandbox-guard: refuses a path declared through a file URI"
+else bad "sandbox-guard: refuses a path declared through a file URI"; fi
 rm "$s/sg/AGENTS.md"
 save_lists
 sgr APP_DATA="$tmpd" bash "$sg" -- sh -c 'echo RAN'
