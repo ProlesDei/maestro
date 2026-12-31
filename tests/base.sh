@@ -9,6 +9,7 @@ sk=${1:-$repo/skills}
 wp=$sk/maestro-working-principles/scripts qa=$sk/maestro-qa-lead/scripts
 prep=$sk/maestro-code-review/scripts/review-prep.sh
 root=$(mktemp -d)
+root=$(cd "$root" && pwd -P)
 trap 'rm -rf "$root"' EXIT
 real=$(command -v git)
 export HOME=$root GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -772,7 +773,7 @@ merge_asks_once() {
 	rm -f "$FX/curl"
 	targets trunk
 	r bash $reviewed
-	t "merge-reviewed with no answer asks no URL and says so" eval '[ "$rc" = 0 ] && [ ! -e "$FX/curl" ] && err "no Post-release check"'
+	t "merge-reviewed with no answer leaves the PR open and asks no URL" eval '[ "$rc" = 9 ] && quiet && [ "$(jq -r .state "$FX/pr.json")" = OPEN ] && [ ! -e "$FX/curl" ] && err "no Post-release check"'
 	targets trunk
 	r bash $gate
 	t "merge-gate with no answer merges nothing" eval '[ "$rc" = 6 ] && quiet'

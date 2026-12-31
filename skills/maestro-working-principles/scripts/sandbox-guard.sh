@@ -109,6 +109,18 @@ if [ ${#vars[@]} -gt 0 ] && [ ${#prod[@]} = 0 ]; then
 	exit 3
 fi
 
+machine_entries() {
+	local file=${XDG_CONFIG_HOME:-${HOME-}/.config}/maestro/production-data entry
+	[[ -e $file || -L $file ]] || return 0
+	[[ -f $file ]] && {
+		while IFS= read -r entry || [[ -n $entry ]]; do
+			entry=${entry%$'\r'}
+			[[ -z $entry ]] || prod+=("$entry")
+		done <"$file"
+	} || { say refused; exit 1; }
+}
+machine_entries
+
 norm() { # absolute path with ., .. and // dropped
 	local out='' pending=$1/ part target links=0
 	while [ -n "$pending" ]; do

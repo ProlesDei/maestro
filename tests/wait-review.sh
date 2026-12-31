@@ -44,7 +44,7 @@ check() {
 	local name=$1 want=$2 text=$3 rc out
 	shift 3
 	out=$(cd "$s/t" && bash "$script" "$@" 2>&1); rc=$?
-	if [ "$rc" = "$want" ] && [[ $out == *"$text"* ]] && [ "$(wc -l <<<"$out")" = 1 ]; then
+	if [ "$rc" = "$want" ] && [[ $out == *"$text"* ]] && [ "$(wc -l <<<"$out")" -eq 1 ]; then
 		echo "ok   $name"
 	else
 		echo "FAIL $name: exit $rc, want $want: $out"; fail=1
