@@ -32,6 +32,7 @@
 # auto-merge or refused), with gh's reason; 6: gh couldn't read the
 # state, so reread the PR; 7: origin isn't on GitHub or gh is missing
 # (on-github.sh). Each but 0 and 2 gives its reason in one stderr line.
+# Exit 10 stops the merge until GH_REPO matches the settings remote or is unset.
 set -euo pipefail
 die() { echo "merge-gate: $2" >&2; exit "$1"; }
 dry='' spec=''

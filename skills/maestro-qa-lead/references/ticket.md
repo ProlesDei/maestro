@@ -58,6 +58,7 @@ For direct QA, fail a broken requested outcome, a required check that fails in `
 | 6 | | Repeat step 1 once to reread the PR. On a second 6, escalate with `merge: <the reason>`. |
 | 8 | | `Merged by` assigns the merge outside QA. Keep the pass in `in_review`, report the handoff and skip to step 5. Never try another merge. |
 | 9 | | Settings error. Merge nothing. Report the error and escalate for a settings fix. |
+| 10 | | Stop. Keep the pass in `in_review` and reply `test: blocked`. Report the conflict and ask the caller to unset or fix `GH_REPO`. Never merge by hand. |
 | 7 | | Make the same checks and merge by hand per **Off GitHub** in **maestro-working-principles**. |
 
 | Red checks | Do |
