@@ -2,6 +2,7 @@
 set -u
 usage() { echo 'usage: onboard-check.sh [--template] (in a project checkout)' >&2; exit 2; }
 case $#:${1-} in 0: | 1:--template) ;; *) usage ;; esac
+export GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 root=$(git rev-parse --show-toplevel 2>/dev/null) || usage
 cd "$root" || usage
@@ -15,8 +16,8 @@ if ! learn_default || ! valid_branch "$default"; then
 	valid_branch "$default" || default=''
 fi
 base=''
-if [ -n "$default_oid" ] && git cat-file -e "$default_oid^{commit}" 2>/dev/null; then
-	declared "$default_oid:"
+if [ -n "$default_oid" ] && GIT_ALLOW_PROTOCOL='' git ls-tree "$default_oid" -- "$conf" AGENTS.md CLAUDE.md >/dev/null 2>&1; then
+	GIT_ALLOW_PROTOCOL='' declared "$default_oid:"
 	if [ -n "$broken" ] && [ -z "$base" ]; then default_oid=''; fi
 else
 	default_oid=''
@@ -34,14 +35,16 @@ fi
 command_for() {
 	if [ -f package.json ] && jq -e --arg key "$1" '.scripts[$key] | strings | test("\\S")' package.json >/dev/null 2>&1; then
 		if [ "$1" = test ]; then echo "$manager test"; else echo "$manager run $1"; fi
-	elif [ -f Makefile ] && grep -Eq "^$1[[:space:]]*:" Makefile; then
+	elif [ -f Makefile ] && grep -Eq "^$1[[:space:]]*::?([^:=]|$)" Makefile; then
 		echo "make $1"
 	fi
 }
 test_cmd=$(command_for test)
 if [ $# = 1 ]; then
 	cat "$scripts/../references/project.conf" || exit 1
-	if [ -n "$base" ]; then printf 'Base branch: %s\n' "$base"; fi
+	if [ -n "$base" ]; then
+		printf 'Base branch: %s\n' "$base" | LC_ALL=C sed -e "s/'/\\\\x27/g" -e 's/"/\\x22/g' -e 's/`/\\x60/g'
+	fi
 	check=$(command_for check)
 	if [ -n "$check" ]; then echo "Check: $check"; fi
 	if [ -n "$test_cmd" ]; then echo "Unit tests: $test_cmd"; fi
@@ -121,7 +124,7 @@ if [ -n "$test_cmd$(get 'Unit tests')$(get 'Interaction tests')$(get 'E2E tests'
 			state=ok
 			break
 		fi
-	done < <(git ls-files -z --cached --others --exclude-standard)
+	done < <(GIT_ALLOW_PROTOCOL='' git -c core.fsmonitor=false ls-files -z --cached --others --exclude-standard)
 fi
 report "$state" tests 'Add a runnable test' 'Give changes a repeatable check.' \
 	'Project settings or the build manifest name a test command.' 'That command runs a test file and fails when the behaviour breaks.' \
@@ -170,7 +173,8 @@ compare_notes() {
 	other=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$base_remote" "refs/heads/$base" 2>/dev/null) || return 2
 	other=${other%%[[:space:]]*}
 	[ -n "$other" ] || return 2
-	git cat-file -e "$default_oid^{commit}" 2>/dev/null && git cat-file -e "$other^{commit}" 2>/dev/null || return 2
+	local -x GIT_ALLOW_PROTOCOL=''
+	git ls-tree "$other" -- AGENTS.md CLAUDE.md >/dev/null 2>&1 || return 2
 	for f in AGENTS.md CLAUDE.md; do
 		at "$default_oid:" "$f"; a=$? left=$text
 		at "$other:" "$f"; b=$? right=$text

@@ -239,3 +239,71 @@ for item in 'hosted CI' tests staging 'agent notes' 'protected team/base' 'prote
 done
 lacks '### Ticket:'
 echo 'ok: onboarding drafts gaps without running project commands or making network writes'
+
+git init -q -b "team's-main" "$s/upstream"
+git -C "$s/upstream" config uploadpack.allowFilter true
+git -C "$s/upstream" -c user.name=t -c user.email=t@t commit -q --allow-empty -m initial
+git clone -q --no-local --filter=blob:none "$s/upstream" "$s/partial"
+cd "$s/partial"
+mkdir .maestro
+run 0 --template
+cp "$s/out" "$conf"
+check_file
+[ "$(bash "$wp/scripts/setting.sh" get --file "$conf" 'Base branch')" = "team's-main" ] || fail 'branch name changed'
+quoted='topic/"a`b'
+git -C "$s/upstream" switch -qc "$quoted"
+rm "$conf"
+run 0 --template
+cp "$s/out" "$conf"
+check_file
+[ "$(bash "$wp/scripts/setting.sh" get --file "$conf" 'Base branch')" = "$quoted" ] || fail 'quoted branch name changed'
+echo 'ok: a template preserves an apostrophe in the branch name'
+rm "$conf"
+
+touch sample.test.ts
+printf 'test := echo\ncheck ::= echo\n' >Makefile
+run 0 --template
+lacks 'Unit tests:'
+lacks 'Check:'
+run 1
+has 'missing: tests'
+printf 'test: check\n\t@echo test\ncheck::\n\t@echo check\n' >Makefile
+run 0 --template
+has 'Unit tests: make test'
+has 'Check: make check'
+echo 'ok: Makefile targets count and assignments do not'
+
+printf '#!/bin/sh\ntouch "$HOME/monitor-ran"\n' >"$s/monitor"
+chmod +x "$s/monitor"
+git config core.fsmonitor "$s/monitor"
+run 1
+has 'ok: tests'
+[ ! -e "$s/monitor-ran" ] || fail 'ran the filesystem monitor'
+git config --unset core.fsmonitor
+echo 'ok: test discovery leaves the filesystem monitor off'
+
+git -C "$s/upstream" -c user.name=t -c user.email=t@t commit -q --allow-empty -m newer
+objects=$(git count-objects -v)
+run 1
+has 'unknown: same notes on default and base'
+[ "$(git count-objects -v)" = "$objects" ] || fail 'fetched the missing default tip'
+echo 'Base branch: integration' >"$conf"
+git -C "$s/upstream" branch integration
+git -C "$s/upstream" switch -q "team's-main"
+objects=$(git count-objects -v)
+run 1
+has 'unknown: same notes on default and base'
+[ "$(git count-objects -v)" = "$objects" ] || fail 'fetched the missing base tip'
+mkdir "$s/upstream/.maestro"
+cp "$conf" "$s/upstream/$conf"
+git -C "$s/upstream" add "$conf"
+git -C "$s/upstream" -c user.name=t -c user.email=t@t commit -qm settings
+for filter in tree:0 tree:1 blob:none; do
+	git clone -q --no-local --filter="$filter" --no-checkout "$s/upstream" "$s/$filter"
+	cd "$s/$filter"
+	objects=$(git count-objects -v)
+	run 1
+	has 'unknown: same notes on default and base'
+	[ "$(git count-objects -v)" = "$objects" ] || fail "fetched missing objects for $filter"
+done
+echo 'ok: missing commits, trees and blobs stay unknown without fetching'
