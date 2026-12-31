@@ -68,6 +68,8 @@ Production data = /srv/x|Production data
 Settings format: one|Round cap
 Settings fromat: 2|Round cap
 CASES
+file 'Settings format: 2\nCheck: make lint && make test\n'
+is "Check errors explain how to split commands" 9 '' "one Check line per command" -- check
 file 'Round cap: 3\nRound cap: 4\n'
 is "a single key set twice is an error" 9 '' "line 2: Round cap is already set on line 1" -- get 'Round cap'
 file 'Round cap: 3\nColour: red\n'
@@ -221,8 +223,11 @@ pf() { # pf <name> <want part>: exit 0 and the line
 pf "a good file warns of nothing" base=main
 if ! grep -q setting "$s/out"; then ok "preflight: no settings line for a good file"; else bad "preflight: no settings line for a good file"; fi
 land 'Rond cap: 3\nColour: red\n'
+pf "malformed settings flag a SETTINGS ERROR without stopping startup" "SETTINGS ERROR"
 pf "a typo on the base branch warns and stops no session" "warning: setting: origin/main's .maestro/project.conf: line 1: unknown key: Rond cap"
 pf "each error gets its own line" "warning: setting: origin/main's .maestro/project.conf: line 2: unknown key: Colour"
+land 'Base branch: bad..ref\n'
+pf "an invalid base flags a SETTINGS ERROR" "SETTINGS ERROR"
 land 'Settings format: 3\nColour: red\n'
 pf "a newer format warns to update Maestro" "update Maestro"
 
@@ -264,6 +269,7 @@ if [ $? = 0 ] && grep -qx stop=none "$s/out"; then ok "review-prep: naming the b
 
 # A PR checked out in the main checkout, naming its own branch as the base.
 mc() { (cd "$s/m" && "$@"); }
+blocked='qa_start=blocked: cannot read project settings'
 for base in with none; do
 	rm -rf "$s/mo.git" "$s/m"
 	git init -q --bare "$s/mo.git"
@@ -283,17 +289,19 @@ for base in with none; do
 	mc git commit -qm pr
 	mc git push -q origin feature
 	if [ $base = with ]; then
+		code=3 result="qa_start=wait: no review verdict at $(mc git rev-parse HEAD) yet"
 		is "a PR in the main checkout never picks its own settings" 0 no "origin/main doesn't confirm" -- mc bash "$wp/setting.sh" get 'Parallel QA'
 		is "nor its own sandbox lists" 1 '' "sandbox: refused" -- mc env APP_DATA=postgres://db.invalid/app bash "$wp/sandbox-guard.sh" -- echo RAN
 	else
+		code=6 result=$blocked
 		is "with no file on the base either, a PR's own is an error" 9 '' "origin/main doesn't confirm" -- mc bash "$wp/setting.sh" get 'Parallel QA'
 		is "and its sandbox lists run nothing" 9 '' "sandbox: refused" -- mc bash "$wp/sandbox-guard.sh" -- echo RAN
 	fi
 	jq --arg h "$(mc git rev-parse HEAD)" '.headRefOid = $h' "$FX/pr.json" >"$FX/m.json"
 	cp "$FX/pr.json" "$FX/keep.json"
 	cp "$FX/m.json" "$FX/pr.json"
-	is "qa-gate: a PR in the main checkout never starts its own QA ($base file on main)" 3 \
-		"qa_start=wait: no review verdict at $(mc git rev-parse HEAD) yet" "origin/main doesn't confirm" -- mc bash "$qa/qa-gate.sh" 1 "$(mc git rev-parse HEAD)" no
+	is "qa-gate: a PR in the main checkout never starts its own QA ($base file on main)" "$code" \
+		"$result" "origin/main doesn't confirm" -- mc bash "$qa/qa-gate.sh" 1 "$(mc git rev-parse HEAD)" no
 	cp "$FX/keep.json" "$FX/pr.json"
 done
 
@@ -371,12 +379,13 @@ notes() { # notes <text>: the agent notes origin/main and the main checkout hold
 	rm -f "$s/w/AGENTS.md"
 	[ -z "$1" ] || { printf '%b\n' "$1" >"$s/w/AGENTS.md" && git -C "$s/w" add AGENTS.md; }
 }
+qa_gate() { (cd "$s/p" && bash "$qa/qa-gate.sh" 1 "$H" "$1"); }
 qg() { # qg <name> <notes> <settings file> <exit> <stdout part> <stderr part, or ->
 	local rc
 	notes "$2"
 	land "$3"
 	[ -z "${stale-}" ] || echo "$stale" >"$s/w/AGENTS.md"
-	(cd "$s/p" && bash "$qa/qa-gate.sh" 1 "$H" no) >"$s/out" 2>"$s/err"
+	qa_gate no >"$s/out" 2>"$s/err"
 	rc=$?
 	if [ "$rc" = "$4" ] && grep -qF -- "$5" "$s/out" && if [ "$6" = - ]; then [ ! -s "$s/err" ]; else grep -qF -- "$6" "$s/err"; fi; then ok "qa-gate: $1"; else bad "qa-gate: $1 (exit $rc)"; fi
 }
@@ -384,8 +393,22 @@ qg "the file alone allows parallel QA and is named" '' 'Parallel QA: yes\n' 0 "q
 qg "the notes' no beats the file's yes" 'Parallel QA: no' 'Parallel QA: yes\n' 3 qa_start=wait "differ on Parallel QA"
 qg "the file's no beats the notes' yes" 'Parallel QA: yes' 'Parallel QA: no\n' 3 qa_start=wait "differ on Parallel QA"
 qg "both yes is parallel" 'Parallel QA: yes' 'Parallel QA: yes\n' 0 "the agent notes say" -
-qg "a typo waits, and never exits 1" 'Parallel QA: yes' 'Paralel QA: no\n' 3 qa_start=wait "unknown key: Paralel QA"
-qg "an unrelated typo leaves the notes' yes" 'Parallel QA: yes' 'Colour: red\n' 0 qa_start=parallel "unknown key: Colour"
+qg "a typo blocks QA" 'Parallel QA: yes' 'Paralel QA: no\n' 6 "$blocked" "unknown key: Paralel QA"
+qg "an unrelated typo blocks parallel QA" 'Parallel QA: yes' 'Colour: red\n' 6 "$blocked" "unknown key: Colour"
+is "qa-gate: malformed settings exit 6 on the final round" 6 "$blocked" "unknown key: Colour" -- qa_gate yes
+jq -n --arg h "$H" '["Review: GO at ", "QA: pass at "] | map({id: 1, author_association: "OWNER", user: {login: "me"}, body: (. + $h)})' >"$FX/comments.json"
+is "qa-gate: malformed settings exit 6 with a review GO" 6 "$blocked" "unknown key: Colour" -- qa_gate no
+for policy in malformed outside notes; do
+	case $policy in
+	malformed) code=9 reason='unknown key: Colour' ;;
+	outside) land 'Settings format: 2\nMerged by: outside\n'; code=8 reason='Merged by: outside' ;;
+	notes) notes 'Merged by: outside'; land ''; code=8 reason='Merged by: outside' ;;
+	esac
+	is "merge-gate: refuses $policy on a dry run" "$code" '' "$reason" -- bash "$qa/merge-gate.sh" --dry-run 1
+	is "merge-gate: refuses $policy before merge" "$code" '' "$reason" -- bash "$qa/merge-gate.sh" 1
+	is "merge-reviewed: refuses $policy before merge" "$code" '' "$reason" -- bash "$qa/merge-reviewed.sh" 1 "$H" main "$(git rev-parse HEAD)"
+done
+echo '[]' >"$FX/comments.json"
 
 stale='Parallel QA: yes'
 qg "a stale checkout's yes never beats the base's no" 'Parallel QA: no' 'Round cap: 2\n' 3 qa_start=wait -
@@ -431,7 +454,7 @@ sg "the file's none alone runs" '' "$nones" 0 "sandbox: ok none"
 sg "the file's lists alone refuse" '' "$lists" 1 "sandbox: refused"
 sg "a misspelled safety key refuses with 9" "$nones" "Production dta: $prod\n" 9 "sandbox: refused"
 sg "a newer format refuses with 9" "$nones" 'Settings format: 3\n' 9 "sandbox: refused"
-sg "an unrelated typo still runs" "$nones" "Colour: red\n$nones" 0 "sandbox: ok none"
+sg "an unrelated typo blocks the command" "$nones" "Colour: red\n$nones" 9 "sandbox: refused"
 for half in 'Production data: none\n' 'Production data: /srv/decoy\n' 'Sandbox env: APP_DATA\nProduction data: none\n' ''; do
 	sg "a checkout can't supply the missing Production data (${half:-no notes})" "$half" 'Sandbox env: APP_DATA\n' 3 "sandbox: undeclared"
 done

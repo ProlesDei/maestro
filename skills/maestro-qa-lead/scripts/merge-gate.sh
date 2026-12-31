@@ -140,6 +140,8 @@ jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author
 	| (map(select(.old)) | length | select(. > 0) | "merge-gate: warning: \(.) old Escalation(s) without Reason: treated as other"),
 	(map(select(.fu != [])) | last // empty | "merge-gate: open follow-ups from \(.f[0:80]):", (.fu[] | "  \(.)"))' <<<"$comments" >&2 ||
 	die 6 "jq couldn't read PR $pr's escalations"
+source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
+check_merge_policy --base "$main"
 cmd=(merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then
 	maestro_pr_command "${cmd[@]}"

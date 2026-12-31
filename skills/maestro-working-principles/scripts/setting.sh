@@ -135,7 +135,7 @@ else
 			[ -n "$found" ] || [ -f "$mainwt/$conf" ] || none
 			fail "no origin/$base to read $conf from, and the main checkout isn't on $base; run git fetch origin $base:refs/remotes/origin/$base"
 		fi
-		[ "$cmd" = lines ] && [ -n "$found$commit" ] || none
+		[ "$cmd" = lines ] && { [ -n "$found$commit" ] || [ "$mode" = --rules ]; } || none
 		text=''
 		[ -n "$tip" ] || checkout=1
 	fi
@@ -191,7 +191,7 @@ parse='
 			}
 			if (!added && index(";" project ";", ";" k ";")) added = NR
 			if (v == "") bad(";" k ";", NR, k " has no value")
-			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k)
+			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k (k == "Check" ? ", use one Check line per command" : ""))
 			else if ((k in seen) && !(k in list)) bad(";" k ";", NR, k " is already set on line " seen[k])
 			else {
 				if (k == "Base branch") {
@@ -239,13 +239,12 @@ while IFS= read -r record; do
 	fi
 done <<<"$records"
 
+[ "$cmd" = get ] || [ -z "$errors" ] || exit 9
 if [ "$cmd" = rules ]; then
-	[ -z "$errors" ] || exit 9
 	printf '%s' "$values"
 	exit 0
 fi
 if [ "$cmd" = check ]; then
-	[ -z "$errors" ] || exit 9
 	echo settings=ok
 	exit 0
 fi

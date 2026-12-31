@@ -167,6 +167,10 @@ if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gat
 echo 'Base branch: dev' >"$s/t/AGENTS.md"
 git -C "$s/t" add AGENTS.md && git -C "$s/t" -c user.name=test -c user.email=test commit -qm notes
 pr "$H" false dev && say MEMBER x "$go" && say NONE bot "$pass"
+if run bash "$gate" --dry-run 7; [ $? = 9 ] && [ ! -s "$s/out" ] && ! merged; then
+	ok "gate: refuses when it cannot read the declared base"
+else bad "gate: unreadable base"; fi
+git -C "$s/t" branch dev HEAD^
 if run bash "$gate" --dry-run 7 && [ "$(cat "$s/out")" = "$want" ]; then ok "gate: takes the base the notes declare"; else bad "gate: notes' base"; fi
 refuse "main when the notes declare another base" "$H" false main -- "$go" "$pass"
 rm "$s/t/AGENTS.md"

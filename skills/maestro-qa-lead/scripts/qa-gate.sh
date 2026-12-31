@@ -47,7 +47,8 @@ for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.m
 	break
 done
 if ! found=$(bash "$here/../../maestro-working-principles/scripts/setting.sh" lines 'Parallel QA'); then
-	parallel=no
+	echo "qa_start=blocked: cannot read project settings"
+	exit 6
 elif [ -n "$found" ]; then
 	values() { sed -n 's/^Parallel QA: //p' | awk '{ print tolower($1) }' | sort -u; }
 	file=$(printf '%s\n' "${found%%"# agent notes"*}" | values)

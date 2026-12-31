@@ -147,7 +147,7 @@ refused_settings() { # and none reads a setting
 	r bash "$wp/sandbox-guard.sh" -- echo RAN
 	t "sandbox-guard refuses" eval '[ "$rc" = 9 ] && quiet'
 	r bash "$qa/qa-gate.sh" 1 "$H" no
-	t "qa-gate waits" eval '[ "$rc" = 3 ] && out qa_start=wait'
+	t "qa-gate blocks on a settings error" eval '[ "$rc" = 6 ] && out qa_start=blocked'
 }
 named() { # named <base>: naming the PR's branch doesn't make it the base
 	local b=$1
