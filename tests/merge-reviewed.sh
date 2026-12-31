@@ -74,7 +74,10 @@ view="pr view 1 --json $fields"
 open() {
     reply "$view" "{\"headRefOid\":\"${1:-$H}\",\"state\":\"${2:-OPEN}\",\"baseRefName\":\"${3:-base}\",\"isCrossRepository\":${4:-false}}"
 }
-merge() { reply "pr merge 1 --merge --match-head-commit $H" "${1-}" "${2:-0}"; }
+merge() {
+    open
+    reply "pr merge 1 --merge --match-head-commit $H" "${1-}" "${2:-0}"
+}
 merged() {
     reply "$view" "{\"headRefOid\":\"${2:-$H}\",\"state\":\"MERGED\",\"baseRefName\":\"base\",\"isCrossRepository\":false,\"mergeCommit\":{\"oid\":\"$1\"}}"
 }
@@ -109,6 +112,32 @@ action() {
     echo "ok: $name -> $1"
 }
 
+retarget_view() {
+    if [[ $mode == rest ]]; then
+        reply 'api repos/{owner}/{repo}/pulls/1' "{\"state\":\"open\",\"head\":{\"ref\":\"topic\",\"sha\":\"$H\",\"repo\":{\"id\":1}},\"base\":{\"ref\":\"$1\",\"repo\":{\"id\":1}}}"
+    else
+        open "$H" OPEN "$1"
+    fi
+}
+for mode in graphql rest; do
+    export MAESTRO_GH_MODE=$mode
+    reset_fixture "$mode merge-reviewed refuses a retarget before merge"
+    retarget_view base
+    retarget_view main
+    check 1 '' 'base main'
+    action refuse
+
+    reset_fixture "$mode merge-gate refuses a retarget before merge"
+    view='pr view 1 --json state,headRefOid,baseRefName,isCrossRepository,mergeCommit'
+    retarget_view base
+    reply 'api user --jq .login' reviewer
+    reply 'api --paginate repos/{owner}/{repo}/issues/1/comments' "[{\"author_association\":\"MEMBER\",\"body\":\"Review: GO at $H\"},{\"author_association\":\"MEMBER\",\"body\":\"QA: pass at $H\"}]"
+    retarget_view main
+    verify 1 '' 'action=stop: PR 1: base main' "$scripts/merge-gate.sh" 1
+    view="pr view 1 --json $fields"
+done
+unset MAESTRO_GH_MODE
+
 start 'head changed between QA and merge'
 open "$overlap"
 check 1 '' "PR changed since QA: head $overlap"
@@ -142,6 +171,19 @@ open
 merge
 merged "$M"
 check 0 "$M" ''
+
+git remote rename origin central
+start 'QA merges through the only renamed remote'
+open
+merge
+merged "$M"
+check 0 "$M" ''
+start 'QA checks a moved base through the renamed remote' "$disjoint"
+open
+merge
+merged "$moved_merge"
+check 4 "$moved_merge" "onto an untested base $disjoint"
+git remote rename central origin
 
 start 'base moved with overlap' "$overlap"
 open
