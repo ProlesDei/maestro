@@ -41,7 +41,7 @@ tracked > "$s/want"
 
 if upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ]; then ok "update to the same version"; else bad "update to the same version"; fi
 
-for r in 40beeee f2d5758 4ebafc4 6e7ed26 503e5b8; do
+for r in 40beeee f2d5758 4ebafc4 6e7ed26 503e5b8 d6e25d0; do
   fresh
   sha=$(git -C "$s/src" rev-parse "$r^{commit}")
   if inst --ref "$sha" && commit && upd && commit && [ "$(tracked)" = "$(cat "$s/want")" ] &&
@@ -51,6 +51,14 @@ done
 if upd --uninstall && commit && [ -z "$(tracked)" ] && [ "$(ls -A "$s/t")" = .git ]; then
   ok "uninstall leaves nothing"
 else bad "uninstall leaves nothing"; fi
+
+fresh
+echo '.maestro/' > "$s/t/.gitignore"
+git -C "$s/t" add .gitignore && commit
+if inst && grep -q 'commit .* to your base branch' "$s/out" && grep -q 'Base branch:.*default branch' "$s/out" &&
+  grep -q 'warning: .*ignores .maestro/project.conf' "$s/out" && git -C "$s/t" diff --exit-code HEAD -- .gitignore; then
+  ok "install names both branches and warns when Git ignores project.conf"
+else bad "install branch and ignore advice"; fi
 
 fresh
 mkdir "$s/t/.maestro" && echo "appId: x" > "$s/t/.maestro/login.yaml" && echo '*.yaml text' > "$s/t/.gitattributes"
