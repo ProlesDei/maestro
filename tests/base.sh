@@ -849,6 +849,47 @@ switched_origin() {
 	r bash "$qa/post-release.sh"
 	t "post-release asks the new origin's URL" eval 'grep -q "https://alpha.invalid/\$" "$FX/curl" && ! grep -q beta "$FX/curl"'
 }
+switched_from_no_settings() {
+	local name step
+	for name in none beta; do
+		repo $'Base branch: development\nPost-release check: https://notes.invalid/' ''
+		if [ $name = beta ]; then
+			m checkout -q development
+			mkdir -p "$s/m/.maestro"
+			printf 'Settings format: 2\nMerged by: qa\nRound cap: 1\nParallel QA: no\nPost-release check: https://beta.invalid/\n' >"$s/m/.maestro/project.conf"
+			save beta
+			m push -q origin development
+			targets development
+			approve_head
+		fi
+		rm -rf "$s/$name.git"
+		mv "$s/o.git" "$s/$name.git"
+	done
+	for step in release cap parallel merge; do
+		rm -rf "$s/m" "$FX/curl"
+		git clone -q "$s/none.git" "$s/m"
+		m remote set-url origin "$s/beta.git"
+		case $step in
+		release)
+			r bash "$qa/post-release.sh"
+			t "the first release check asks the new origin's settings" eval 'grep -q "https://beta.invalid/\$" "$FX/curl" && [ "$(wc -l <"$FX/curl")" = 1 ]' ;;
+		cap)
+			r bash "$wp/setting.sh" get 'Round cap'
+			t "the first round cap comes from the new origin's settings" line 1 ;;
+		parallel)
+			r bash "$wp/setting.sh" lines 'Parallel QA'
+			t "so does the first parallel QA read" line 'Parallel QA: no' ;;
+		merge)
+			r bash "$wp/resolve-base.sh" --merge
+			t "a merge sees the new origin's settings" eval '[ "$rc" = 0 ] && out " settings"' ;;
+		esac
+	done
+	rm -rf "$s/m"
+	git clone -q "$s/none.git" "$s/m"
+	git -C "$s/none.git" update-ref -d refs/heads/development
+	r bash "$wp/setting.sh" get 'Round cap'
+	t "a legacy read stops when it cannot fetch the named base" eval '[ "$rc" = 9 ] && quiet && err "origin has no branch development"'
+}
 post_release_stays_pinned() {
 	local pin asks='source "$1" && url=$(post_release_url "$2") && post_release_report "$url"'
 	repo 'Base branch: development' '' trunk
@@ -880,6 +921,16 @@ prune_checks_its_base() {
 	t "prune-safe refuses a --main that isn't the base" no_base "trunk isn't the project's base branch; development is"
 	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run --main development
 	t "prune-safe takes the base as --main" eval '[ "$rc" = 0 ] && line "kept=maestro/x unmerged"'
+	repo '' ''
+	m checkout -q development
+	echo 'Base branch: development' >"$s/m/AGENTS.md"
+	save integration
+	m push -q origin development
+	m checkout -q trunk
+	m branch maestro/x trunk
+	r bash "$sk/maestro-prune/scripts/prune-safe.sh" --dry-run --main trunk
+	t "prune-safe refuses --main trunk while development is unconfirmed" no_base "origin/trunk doesn't confirm"
+	repo 'Base branch: development' '' trunk
 	m config remote.origin.fetch '+refs/heads/trunk:refs/remotes/origin/trunk'
 	git -C "$s/o.git" update-ref -d refs/heads/development
 	m branch maestro/y development
@@ -1015,9 +1066,62 @@ clones_that_hide_a_base() {
 	r bash "$wp/resolve-base.sh"
 	t "trunk naming itself settles a shallow clone" line "trunk AGENTS.md"
 }
+blobless_clones() {
+	local f filter
+	for f in .maestro/project.conf AGENTS.md linked; do
+		repo '' ''
+		m checkout -q development
+		mkdir -p "$s/m/.maestro" "$s/m/docs"
+		if [ $f = linked ]; then
+			echo 'Base branch: development' >"$s/m/docs/n.md"
+			ln -s docs/n.md "$s/m/AGENTS.md"
+		else
+			echo 'Base branch: development' >"$s/m/$f"
+		fi
+		save integration
+		m push -q origin development
+		git -C "$s/o.git" config uploadpack.allowFilter true
+		for filter in blob:none tree:0; do
+			rm -rf "$s/m"
+			git clone -q --filter=$filter "file://$s/o.git" "$s/m"
+			targets trunk
+			approve_head
+			for c in "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" "$wp/setting.sh rules" "$qa/merge-gate.sh --dry-run 1"; do
+				r env GIT_NO_LAZY_FETCH=1 bash $c
+				t "$(basename "${c%% *}") refuses $f it cannot read ($filter)" no_base "can't read the settings or notes on some origin branches"
+			done
+			r bash "$wp/resolve-base.sh"
+			t "lazy fetching reads $f ($filter)" unconfirmed_base
+		done
+	done
+	for f in AGENTS.md linked; do
+		repo 'Base branch: development' ''
+		m checkout -q development
+		mkdir -p "$s/m/docs"
+		if [ $f = linked ]; then ln -s docs/n.md "$s/m/AGENTS.md"; fi
+		echo 'Merged by: outside' >"$s/m/$([ $f = linked ] && echo docs/n.md || echo AGENTS.md)"
+		save outside
+		m push -q origin development
+		git -C "$s/o.git" config uploadpack.allowFilter true
+		for filter in blob:none tree:0; do
+			rm -rf "$s/m"
+			git clone -q --filter=$filter "file://$s/o.git" "$s/m"
+			targets development
+			approve_head
+			r env GIT_NO_LAZY_FETCH=1 bash "$qa/merge-gate.sh" --dry-run 1
+			t "merge-gate refuses merge rules it cannot read ($f, $filter)" eval '[ "$rc" != 0 ] && quiet'
+		done
+	done
+	repo '' ''
+	git -C "$s/o.git" config uploadpack.allowFilter true
+	rm -rf "$s/m"
+	git clone -q --filter=blob:none "file://$s/o.git" "$s/m"
+	r env GIT_NO_LAZY_FETCH=1 bash "$wp/resolve-base.sh"
+	t "a blobless clone with nothing hidden goes on" line "trunk default"
+}
 bold_notes() {
 	local note
-	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development' '__Base branch: development__' '_Base branch: development_' '**Base branch:** __development__'; do
+	for note in '- **Base branch:** development' '* **Base branch**: `development`' '**Base branch: development**' '- __Base branch:__ development' '__Base branch: development__' '_Base branch: development_'; do
 		repo "$note" ''
 		r bash "$wp/resolve-base.sh"
 		t "trunk's $note names the base" line "development AGENTS.md"
@@ -1029,6 +1133,12 @@ bold_notes() {
 		m checkout -q trunk
 		r bash "$wp/resolve-base.sh"
 		t "development's $note needs trunk to confirm it" unconfirmed_base
+	done
+	for note in 'Base branch: _work_' '**Base branch:** _work_' '__Base branch:__ `_work_`'; do
+		repo "$note" ''
+		m push -q origin trunk:refs/heads/work trunk:refs/heads/_work_
+		r bash "$wp/resolve-base.sh"
+		t "$note keeps its underscores" line "_work_ AGENTS.md"
 	done
 	for note in '- **Merged by:** outside' '* **Merged by**: outside' '- **Merged by: outside**'; do
 		repo "$note" ''
@@ -1054,7 +1164,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
 	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
-	switched_origin post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes"
+	switched_origin switched_from_no_settings blobless_clones post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes clones_that_hide_a_base bold_notes"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
 	export TMPDIR=$s/tmp FX=$s/fx

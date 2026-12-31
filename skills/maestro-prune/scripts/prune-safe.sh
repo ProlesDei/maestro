@@ -49,17 +49,16 @@ fetch() { GIT_TERMINAL_PROMPT=0 git fetch --quiet --prune --no-prune-tags origin
 err=$(fetch) || { sleep 2 && err=$(fetch); } || die 1 "git fetch origin failed: $(head -n 1 <<<"$err")"
 
 [[ -z $main ]] || git check-ref-format "refs/heads/$main" || die 2 "bad main branch: $main"
-base=$(bash "$scripts/resolve-base.sh" ${git_only:+"$git_only"} ${main:+"$main"}) || {
-	rc=$?
-	[[ $rc == 2 ]] || rc=1
-	[[ -z $main ]] || die "$rc" "can't use $main as the base branch"
-	[[ $rc != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
-	die 1 "no trusted base branch; pass --main"
+base=$(bash "$scripts/resolve-base.sh" ${git_only:+"$git_only"}) || {
+	[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
+	die 1 "no trusted base branch"
 }
-main=${base%% *}
+base=${base%% *}
+[[ -z $main || $main == "$base" ]] || die 1 "$main isn't the project's base branch; $base is"
+main=$base
 err=$(fetch "+refs/heads/$main:refs/remotes/origin/$main") || die 1 "can't fetch origin/$main: $(head -n 1 <<<"$err")"
 tip=$(git rev-parse -q --verify "refs/remotes/origin/$main^{commit}") ||
-	die 1 "no origin/$main after the fetch; pass --main"
+	die 1 "no origin/$main after the fetch"
 
 ours() {
 	local name=${1#refs/heads/} p

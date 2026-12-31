@@ -71,10 +71,13 @@ at() {
 		text=$(LC_ALL=C tr -d '\r' <"$1$2") || return 2
 		return 0 ;;
 	esac
-	git rev-parse -q --verify "$1$2" >/dev/null 2>&1 || return 1
+	git rev-parse -q --verify "$1$2" >/dev/null 2>&1 || {
+		git ls-tree --full-tree "${1%:}" -- "$2" >/dev/null 2>&1 || return 2
+		return 1
+	}
 	found=$(printf '%s\n' "$1$2" | git cat-file --follow-symlinks --batch-check='%(objectname) %(objecttype)' 2>/dev/null)
 	case $found in
-	dangling* | loop* | notdir*) [ "$2" != "$conf" ] || return 2; return 1 ;;
+	dangling* | loop* | notdir*) [ "$2" != "$conf" ] && git cat-file -e "$1$2" 2>/dev/null || return 2; return 1 ;;
 	*' tree') return 1 ;;
 	*' blob') text=$(git cat-file blob "${found% blob}" 2>/dev/null | LC_ALL=C tr -d '\r'; exit "${PIPESTATUS[0]}") || return 2 ;;
 	*) return 2 ;;
@@ -115,8 +118,6 @@ noted() {
 					while (n-- > 0) sub(/_$/, "", v)
 					sub(/^[*]+/, "", v)
 					sub(/[*]+$/, "", v)
-					if (v ~ /^__.+__$/) v = substr(v, 3, length(v) - 4)
-					else if (v ~ /^_.+_$/) v = substr(v, 2, length(v) - 2)
 					$0 = key ":" v
 				}
 			}
@@ -310,6 +311,22 @@ branch_tips() (
 	fi | awk -v skip="$default_oid" -v name="$default" 'NF == 2 && $1 != skip && $2 != name {print $1, $2}'
 )
 
+unreadable() {
+	local kind name entry
+	git config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' >/dev/null 2>&1 || return 1
+	while read -r kind name; do
+		[ -n "$name" ] || continue
+		entry=$(git ls-tree --full-tree "${name%%:*}" -- "${name#*:}" 2>/dev/null) || return 0
+		[ -n "$entry" ] || continue
+		[ "$kind" = dangling ] || return 0
+		entry=${entry%%$'\t'*}
+		git cat-file -e "${entry##* }" 2>/dev/null || return 0
+	done <<<"$(awk -v conf="$conf" 'NF && !seen[$1]++ { print $1 ":" conf; print $1 ":AGENTS.md"; print $1 ":CLAUDE.md" }' <<<"$1" |
+		git cat-file --follow-symlinks --batch-check 2>/dev/null |
+		awk '/^dangling [0-9]+$/ { getline; print "dangling", $0; next } sub(/ missing$/, "") { print "missing", $0 }')"
+	return 1
+}
+
 declaration_tips() (
 	set -o pipefail
 	local refs=$1
@@ -336,10 +353,6 @@ declaration_tips() (
 				named(branch)
 				bare = branch
 				while (sub(/_$/, "", bare)) named(bare)
-				while (sub(/^_/, "", branch)) {
-					bare = branch
-					while (sub(/_$/, "", bare)) named(bare)
-				}
 			}' <(printf '%s\n' "$refs") -
 )
 
@@ -364,6 +377,10 @@ check_fetched_bases() {
 	done
 	if [ -n "$other" ]; then
 		other="this clone lacks some $base_remote branches, and one may name another base; $fix"
+	elif unreadable "$refs"; then
+		other="can't read the settings or notes on some $base_remote branches, and one may name another base; let Git fetch missing objects, or add 'Base branch: $default' to AGENTS.md on $base_remote/$default"
+	fi
+	if [ -n "$other" ]; then
 		[ "$pin" = --gate ] && has "$default_oid" || base_fail "$other"
 		echo "base-branch: $other" >&2
 		incomplete=1
@@ -450,7 +467,7 @@ resolve_base() {
 	case ${1-} in
 	--settings) only=1 ;;
 	--merge) if [ "$#" = 1 ]; then pin=$1; else pin=--gate merge_target=$2; fi ;;
-	--git-only) given=${2-} ;;
+	--git-only) ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;
@@ -466,6 +483,21 @@ resolve_base() {
 	else
 		see_default
 	fi
+	if [ "$given" != "$default" ] && ! has "$default_oid" && unreadable "$default_oid"; then
+		base_fail "can't read the settings or notes on $base_remote/$default; let Git fetch missing objects"
+	fi
+	case $pin in
+	--rules | --sandbox | --preflight) ;;
+	*)
+		if [ -z "${allowed+x}" ] && ! in_use && notes_base "$default_oid:" && valid_branch "$base" && [ "$base" != "$default" ]; then
+			if (fetch_tip "$base") 2>/dev/null; then
+				! unreadable "$(tip_of "$base")" ||
+					base_fail "can't read the settings or notes on $base_remote/$base; let Git fetch missing objects"
+			elif [ -n "$only" ]; then
+				base_fail "can't fetch $base_remote/$base; $(fetch_hint "$base")"
+			fi
+		fi ;;
+	esac
 	! settings_base || return $((incomplete ? 3 : 0))
 	if notes_base "$default_oid:"; then
 		[ -z "$only" ] || return 0
@@ -490,9 +522,9 @@ check_base_confirmation() ( resolve_base >/dev/null )
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
 	0: | 1:--settings | 1:--rules | 1:--merge | 1:--git-only) ;;
-	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only [<branch>]]' >&2; exit 2 ;;
-	1:* | 2:--git-only) valid_branch "${2-$1}" || { echo "base-branch: invalid base branch: ${2-$1}" >&2; exit 2; } ;;
-	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only [<branch>]]' >&2; exit 2 ;;
+	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only]' >&2; exit 2 ;;
+	1:*) valid_branch "$1" || { echo "base-branch: invalid base branch: $1" >&2; exit 2; } ;;
+	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only]' >&2; exit 2 ;;
 	esac
 	resolve_base "$@"
 fi
