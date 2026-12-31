@@ -247,7 +247,22 @@ declaration_tips() (
 			}' <(printf '%s\n' "$refs") -
 )
 
-unconfirmed() {
+merged_base() {
+	local tree
+	git cat-file -e "$merge_head^{commit}" 2>/dev/null ||
+		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --refmap= \
+			"$base_remote" "$merge_head" >/dev/null 2>&1 </dev/null || return 1
+	tree=$(git merge-tree --write-tree "$default_oid" "$merge_head" 2>/dev/null) || return 1
+	declared "$tree:"
+	[ -z "$broken" ] && printf '%s\n' "$base"
+}
+
+require_confirmation() {
+	if [ -n "$merge_head" ]; then
+		repair=$(merged_base) || repair=''
+		merge_head=''
+	fi
+	if [ "$base" = "$repair" ]; then return 0; fi
 	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
 }
 
@@ -267,8 +282,14 @@ check_fetched_bases() {
 			declared "$(tip_of "$branch"):"
 			[ "$base" = "$branch" ] || continue
 		fi
-		unconfirmed "$base_remote/$branch"
+		require_confirmation "$base_remote/$branch"
 	done <<<"$tips"
+}
+
+checkout_warning_only() {
+	has "$default_oid" || return 1
+	on_base "$base" && return 0
+	[ "$by" != "$conf" ] && ! git -C "$mainwt" ls-files --error-unmatch -- "$by" >/dev/null 2>&1
 }
 
 # With a settings file in use, prints the base and returns 0; else returns 1.
@@ -299,11 +320,11 @@ settings_base() {
 		declared "$mainwt/"
 		why=''
 		if [ -n "$base" ] && [ "$base" != "$default" ]; then
-			has "$tip" || unconfirmed "the main checkout"
-			if ! on_base "$base" && { [ "$by" = "$conf" ] || git -C "$mainwt" ls-files --error-unmatch -- "$by" >/dev/null 2>&1; }; then
-				unconfirmed "the main checkout"
+			if checkout_warning_only; then
+				why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
+			else
+				require_confirmation "the main checkout"
 			fi
-			why="$base_remote/$default doesn't confirm the base branch the main checkout names; add its Base branch: line to $base_remote/$default's agent notes"
 		elif [ -z "$base" ] && [ "$broken" = "$conf" ]; then
 			has "$tip" || base_fail "the main checkout's $conf may hide its base branch"
 			on_base "$default" || why="$base_remote/$default doesn't confirm the main checkout's broken $conf"
@@ -319,8 +340,10 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
+	local merge_head='' repair=''
 	case ${1-} in
 	--settings) only=1 ;;
+	--merge) merge_head=$2 ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --preflight) pin=$1 ;;
 	*) given=${1-} ;;
@@ -345,7 +368,7 @@ resolve_base() {
 		check_fetched_bases
 		if notes_base "$mainwt/" && valid_branch "$base" && [ "$base" != "$default" ] && ! on_base "$base"; then
 			by=${by##*/}
-			unconfirmed "the main checkout"
+			require_confirmation "the main checkout"
 		fi
 		[ -z "$only" ] || return 0
 		base=$default by=default
