@@ -106,7 +106,11 @@ grep -q 'workflow.sh manual-merge' "$skills/maestro-working-principles/SKILL.md"
 grep -q 'Never merge by script or by hand' "$skills/maestro-qa-lead/SKILL.md"
 refuse "$workflow" start APP-42 </dev/null
 [[ ! -e $HOME/calls && ! -e .git/maestro ]]
-bash "$repo/skills/maestro-working-principles/scripts/on-github.sh" test
+guard=$repo/skills/maestro-working-principles/scripts/on-github.sh
+status=0
+output=$(bash "$guard" test 2>&1) || status=$?
+[[ $status == 7 && $output == *"cannot verify GH_REPO"* && ! -e $HOME/calls ]]
+(unset GH_REPO; bash "$guard" test)
 echo broken >"$scripts/workflow"
 refuse "$scripts/preflight.sh"
 refuse "$qa/merge-gate.sh" 3

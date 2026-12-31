@@ -19,17 +19,22 @@ scripts=${BASH_SOURCE[0]%/*}
 command -v gh >/dev/null 2>&1 || no "gh isn't installed"
 base_remote=
 source "$scripts/resolve-base.sh"
-url=$(git remote get-url "$base_remote" 2>/dev/null) || {
-	[ -z "$(git remote 2>/dev/null)" ] || no "no $base_remote remote"
+unverified() {
+	[[ -z ${GH_REPO-} ]] || no "cannot verify GH_REPO against $base_remote"
+	[[ $(git remote 2>/dev/null) != *$'\n'* ]] || no "cannot select a GitHub repository for $base_remote"
 	exit 0
 }
+url=$(git remote get-url "$base_remote" 2>/dev/null) || {
+	[ -z "$(git remote 2>/dev/null)" ] || no "no $base_remote remote"
+	unverified
+}
 case $url in
-file://*) exit 0 ;;
+file://*) unverified ;;
 *://*) host=${url#*://} path=${host#*/} host=${host%%/*} host=${host##*@} host=${host%%:*} ssh=
 	case $url in ssh://* | git+ssh://* | ssh+git://*) ssh=1 ;; esac ;;
 *:*) path=${url#*:} host=${url%%:*} host=${host##*@} ssh=1
-	case $host in */*) exit 0 ;; esac ;;
-*) exit 0 ;;
+	case $host in */*) unverified ;; esac ;;
+*) unverified ;;
 esac
 if [ -n "$ssh" ] && real=$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}') && [ -n "$real" ]; then
 	host=$real
