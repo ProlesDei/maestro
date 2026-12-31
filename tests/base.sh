@@ -31,6 +31,10 @@ GH
 # origin says which branch is its default $ANSWERS times a run, then fails.
 cat >"$root/bin/git" <<GIT
 #!/usr/bin/env bash
+if [[ \$* == "remote get-url origin" && -n \${GH_HOST-} ]]; then
+	printf 'https://%s/team/project.git\n' "\$GH_HOST"
+	exit 0
+fi
 if [[ " \$* " == *" ls-remote --symref "* ]]; then
 	echo x >>"\$FX/asked"
 	[ "\$(wc -l <"\$FX/asked")" -le "\${ANSWERS:-99}" ] || exit 128
@@ -219,7 +223,7 @@ no_answer_no_settings() {
 	refused "$nobase"
 }
 only_github_answers() {
-	export ANSWERS=0 GH_SAYS=trunk
+	export ANSWERS=0 GH_SAYS=trunk GH_HOST=${root##*/}
 	repo '' '' trunk main
 	agree trunk default 1
 }

@@ -162,7 +162,7 @@ learn_default() {
 ask_default() {
 	if learn_default && valid_branch "$default"; then return 0; fi
 	default_oid=''
-	if command -v gh >/dev/null 2>&1; then
+	if [[ ${1-} != --git-only ]] && command -v gh >/dev/null 2>&1; then
 		default=$({ source "$base_scripts/pr.sh" && maestro_repo_view defaultBranchRef '.defaultBranchRef.name // empty'; } 2>/dev/null </dev/null) &&
 			valid_branch "$default" && return 0
 	fi
@@ -267,6 +267,7 @@ resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
 	case ${1-} in
 	--settings) only=1 ;;
+	--git-only) ;;
 	--onboard) default=$2 default_oid=$3 ;;
 	--sandbox | --rules | --merge) pin=$1 ;;
 	*) given=${1-} ;;
@@ -274,7 +275,7 @@ resolve_base() {
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	if [ -n "$default_oid" ]; then
 		local -x GIT_ALLOW_PROTOCOL=''
-	elif ! ask_default; then
+	elif ! ask_default "${1-}"; then
 		if [[ ${2-} == --offline-if-absent ]] && ! in_use; then return 0; fi
 		base_fail "can't tell the base branch: $base_remote didn't name its default branch"
 	else
@@ -293,10 +294,10 @@ resolve_base() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case $#:${1-} in
-	0: | 1:--settings | 1:--rules | 1:--merge) ;;
-	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge]' >&2; exit 2 ;;
+	0: | 1:--settings | 1:--rules | 1:--merge | 1:--git-only) ;;
+	1:-* | 1:) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only]' >&2; exit 2 ;;
 	1:*) valid_branch "$1" || { echo "base-branch: invalid base branch: $1" >&2; exit 2; } ;;
-	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge]' >&2; exit 2 ;;
+	*) echo 'usage: resolve-base.sh [<branch> | --settings | --rules | --merge | --git-only]' >&2; exit 2 ;;
 	esac
 	resolve_base "$@"
 fi

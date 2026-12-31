@@ -37,11 +37,19 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || die 1 'not inside a git work
 own=$(cd -- "$top" && pwd -P)
 common=$(git rev-parse --path-format=absolute --git-common-dir) || die 1 'no git common dir'
 
+scripts=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
+git_only=--git-only
+if [[ $(<"$scripts/workflow") != default ]]; then
+	bash "$scripts/workflow.sh" check >/dev/null || exit
+elif target=$(bash "$scripts/on-github.sh" prune --repo --offline 2>/dev/null) && [[ -n $target ]]; then
+	git_only=''
+fi
+
 fetch() { GIT_TERMINAL_PROMPT=0 git fetch --quiet --prune --no-prune-tags origin 2>&1; }
 err=$(fetch) || { sleep 2 && err=$(fetch); } || die 1 "git fetch origin failed: $(head -n 1 <<<"$err")"
 
 if [[ -z $main ]]; then
-	main=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh") || {
+	main=$(bash "$scripts/resolve-base.sh" ${git_only:+"$git_only"}) || {
 		[[ $? != 2 ]] || die 2 "the agent notes' Base branch: line names no valid branch"
 		die 1 "no trusted base branch; pass --main"
 	}
@@ -101,16 +109,16 @@ files_label() {
 	done < <(git -C "$1" --no-optional-locks status --porcelain -z --ignored=matching 2>/dev/null || printf 'XX\0')
 }
 
-source "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/pr.sh"
+if [[ -z $git_only ]]; then source "$scripts/pr.sh"; fi
 
 pr_done() {
-	command -v gh >/dev/null 2>&1 || return 1
+	[[ -z $git_only ]] || return 1
 	case $(maestro_pr view "$1" --json state -q .state 2>/dev/null) in MERGED | CLOSED) return 0 ;; esac
 	return 1
 }
 
 closed_pushed() {
-	git merge-base --is-ancestor "$2" "refs/remotes/origin/$1" 2>/dev/null && command -v gh >/dev/null 2>&1 &&
+	[[ -z $git_only ]] && git merge-base --is-ancestor "$2" "refs/remotes/origin/$1" 2>/dev/null &&
 		[[ $(maestro_pr list --head "$1" --state all --json state --jq '.[0].state // ""' 2>/dev/null) == CLOSED ]]
 }
 
@@ -193,6 +201,8 @@ ev=$common/maestro/evidence
 if [[ -d $ev && ! -L $common/maestro && ! -L $ev ]] && compgen -G "$ev/pr-*" >/dev/null; then
 	if ! command -v gh >/dev/null 2>&1; then
 		kept "$ev" gh-missing
+	elif [[ -n $git_only ]]; then
+		kept "$ev" unverified
 	else
 		for dir in "$ev"/pr-*; do
 			n=${dir##*/pr-}
