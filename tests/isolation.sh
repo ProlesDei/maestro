@@ -79,6 +79,10 @@ if [[ -n ${HELPER-} ]]; then
 	case "$*" in
 	'pr create --base dev --head topic --title -Release notes --body-file body') echo created ;;
 	'api -X POST repos/{owner}/{repo}/pulls -f base=dev -f head=topic -f title=-Release notes -F body=@body -F draft=false') echo '{"html_url":"created"}' ;;
+	'pr edit 21 '*)
+		[[ $# == 7 && ( $4 == --body || $4 == -b ) && $5 == "$LINK" &&
+			( $6 == --title || $6 == -t ) && $7 == "$LINK" ]] || exit 1
+		echo edited ;;
 	'pr view 21 '*) jq -n --arg base "$BASE" '{state:"OPEN",baseRefName:$base,isCrossRepository:false}' ;;
 	'api repos/{owner}/{repo}/pulls/21') jq -n --arg base "$BASE" '{state:"open",base:{ref:$base,repo:{id:1}},head:{repo:{id:1}}}' ;;
 	'pr merge 21 '* | 'api -X PUT repos/{owner}/{repo}/pulls/21/merge '*) touch "$HOME/merged"; echo '{"merged":true}' ;;
@@ -345,6 +349,15 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 		[[ ! -e $tmp/merged && ! -e $tmp/wrong ]]
 		rm "$tmp/called"
 	done
+	export MAESTRO_GH_MODE=graphql LINK="https://$FORGE/team/other/pull/21"
+	expect 0 bash "$wp/pr.sh" edit 21 --body "$LINK" --title "$LINK"
+	grep -qx edited "$tmp/out"
+	expect 0 bash "$wp/pr.sh" edit "https://$FORGE/team/origin/pull/21" -b "$LINK" -t "$LINK"
+	grep -qx edited "$tmp/out"
+	rm "$tmp/called"
+	expect 10 bash "$wp/pr.sh" edit -b "$LINK" -t "$LINK" "$LINK"
+	[[ ! -e $tmp/called ]]
+	echo 'ok: PR links pass unchanged in titles and bodies and a foreign edit target is refused'
 	git clone -q --bare "$tmp/source" "$tmp/outside.git"
 	git clone -q "$tmp/outside.git" "$tmp/first"
 	git -C "$tmp/first" remote rename origin first
