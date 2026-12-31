@@ -200,7 +200,12 @@ fetch_tip() {
 }
 
 emit_base() {
-	local branch=$1 source=$2 suffix=${3-} oid=$default_oid
+	local branch=$1 source=$2 suffix=${3-} oid=$default_oid repair
+	if [ -n "$unconfirmed" ]; then
+		repair=$(merged_base) || repair=''
+		[[ -n $repair && "$unconfirmed " == *" $repair "* ]] ||
+			base_fail "$base_remote/$default doesn't confirm a base; add a Base branch: line naming one of$unconfirmed"
+	fi
 	[ -z "$given" ] || [ "$given" = "$branch" ] ||
 		base_fail "$given isn't the project's base branch; $branch is"
 	[ -z "$given" ] || [ -n "$suffix" ] || source=argument
@@ -224,6 +229,15 @@ emit_base() {
 	fi
 }
 
+base_decode='
+	function decode_base(v) {
+		gsub(/\\x27/, "\047", v)
+		gsub(/\\x22/, "\042", v)
+		gsub(/\\x60/, "\140", v)
+		return v
+	}
+'
+
 declaration_tips() (
 	set -o pipefail
 	local refs
@@ -238,12 +252,15 @@ declaration_tips() (
 		git cat-file --follow-symlinks --batch-check |
 		awk '$2 == "blob" && $1 ~ /^[0-9a-f]+$/ && !seen[$1]++ {print $1}' |
 		git cat-file --batch |
-		LC_ALL=C awk '
+		LC_ALL=C awk "$base_decode"'
 			NR == FNR { tip[$2] = $1; next }
 			{ gsub(/[\140\r]/, "") }
-			sub(/^[ \t]*[-*]?[ \t]*Base branch[ \t]*:[ \t]*/, "") && $1 in tip {
-				print tip[$1], $1
-				delete tip[$1]
+			sub(/^[ \t]*[-*]?[ \t]*Base branch[ \t]*:[ \t]*/, "") {
+				branch = decode_base($1)
+				if (branch in tip) {
+					print tip[branch], branch
+					delete tip[branch]
+				}
 			}' <(printf '%s\n' "$refs") -
 )
 
@@ -259,10 +276,9 @@ merged_base() {
 
 require_confirmation() {
 	if [ -n "$merge_head" ] && [ "$merge_target" = "$default" ]; then
-		repair=$(merged_base) || repair=''
-		merge_head=''
+		[[ "$unconfirmed " == *" $base "* ]] || unconfirmed="$unconfirmed $base"
+		return 0
 	fi
-	if [ "$base" = "$repair" ]; then return 0; fi
 	base_fail "$base_remote/$default doesn't confirm the base named in $1's $by; add 'Base branch: $base' to AGENTS.md on $base_remote/$default or remove the declaration"
 }
 
@@ -340,7 +356,7 @@ settings_base() {
 
 resolve_base() {
 	local only='' pin='' given='' default='' default_oid='' mainwt base='' by='' broken='' text=''
-	local merge_head='' merge_target='' repair=''
+	local merge_head='' merge_target='' unconfirmed=''
 	case ${1-} in
 	--settings) only=1 ;;
 	--merge) merge_head=$2 merge_target=$3 ;;
