@@ -57,9 +57,8 @@ esac
 base_scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base_fail() { echo "base-branch: $1" >&2; exit 9; }
 no_dead_link() {
-	[ -L "$mainwt/$conf" ] && [ ! -e "$mainwt/$conf" ] || return 0
-	git -C "$mainwt" ls-files --error-unmatch -- "$conf" >/dev/null 2>&1 ||
-		base_fail "the main checkout's $conf is a link that leads to no file; fix it or remove it"
+	[ ! -L "$mainwt/$conf" ] || [ -e "$mainwt/$conf" ] ||
+		base_fail "the main checkout's $conf may hide its base branch; $conf is a link that leads to no file; fix it or remove it"
 }
 one_remote() { [ -z "$base_ambiguous" ] || base_fail 'multiple remotes and no origin; name the project remote origin'; }
 
@@ -503,7 +502,6 @@ resolve_base() {
 	esac
 	one_remote
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-	no_dead_link
 	if [ -n "$default_oid" ]; then
 		local allowed=${GIT_ALLOW_PROTOCOL-any}
 		local -x GIT_ALLOW_PROTOCOL=''
@@ -513,6 +511,7 @@ resolve_base() {
 	else
 		see_default
 	fi
+	[ "$given" = "$default" ] || no_dead_link
 	if [ "$given" != "$default" ] && ! has "$default_oid" && unreadable "$default_oid"; then
 		base_fail "can't read the settings or notes on $base_remote/$default; let Git fetch missing objects"
 	fi

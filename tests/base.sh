@@ -889,6 +889,31 @@ clones_that_hide_a_base() {
 	r bash "$wp/resolve-base.sh"
 	t "trunk naming itself settles a shallow clone" line "trunk AGENTS.md"
 }
+wildcard_rule_one_branch() {
+	local held
+	repo '' '' trunk
+	m checkout -q development
+	mkdir -p "$s/m/.maestro"
+	printf 'Settings format: 2\nBase branch: development\nMerged by: outside\n' >"$s/m/.maestro/project.conf"
+	save integration
+	m push -q origin development
+	targets trunk
+	approve_head
+	for held in nothing old blocked; do
+		rm -rf "$s/m"
+		git init -q -b trunk "$s/m"
+		m remote add origin "file://$s/o.git"
+		m fetch -q origin trunk
+		m reset -q --hard origin/trunk
+		m update-ref -d refs/remotes/origin/development
+		case $held in
+		old) m update-ref refs/remotes/origin/development origin/trunk ;;
+		blocked) m update-ref refs/remotes/origin/development/x origin/trunk ;;
+		esac
+		r bash "$qa/merge-gate.sh" --dry-run 1
+		t "a merge stops when the clone fetched only trunk and holds $held for development" eval '[ "$rc" = 6 ] && quiet'
+	done
+}
 numeric_branch_names() {
 	repo '' ''
 	m checkout -q development
@@ -981,23 +1006,26 @@ new_remote_branch() {
 	t "a base named since the last fetch needs trunk to confirm it" unconfirmed_base
 	t "and local tags stay" [ "$(m tag)" = local-only ]
 }
-untracked_dead_links() {
-	local link notes c
+dead_links_in_the_checkout() {
+	local link notes how c
 	for link in gone.conf project.conf; do
-		for notes in '' trunk development; do
+		for how in untracked staged committed; do for notes in '' trunk development; do
+			[ $how = untracked ] || [ "$notes" = development ] || continue
 			repo "${notes:+Base branch: $notes}" ''
 			m checkout -q trunk
+			m branch maestro/x trunk
 			mkdir -p "$s/m/.maestro"
 			ln -s "$link" "$s/m/.maestro/project.conf"
-			m branch maestro/x trunk
+			[ $how = untracked ] || m add -A
+			[ $how != committed ] || m commit -qm link
 			targets "${notes:-trunk}"
 			approve_head
 			for c in "$wp/setting.sh check" "$wp/setting.sh check --base trunk" "$wp/setting.sh rules" "$wp/resolve-base.sh" "$wp/resolve-base.sh --merge" \
 				"$qa/merge-gate.sh --dry-run 1" "$sk/maestro-prune/scripts/prune-safe.sh --dry-run"; do
 				r bash $c
-				t "${c##*/} refuses an untracked link to $link${notes:+ when trunk names $notes}" no_base "project.conf is a link that leads to no file"
+				t "${c##*/} refuses the $how link to $link${notes:+ when trunk names $notes}" no_base "project.conf is a link that leads to no file"
 			done
-		done
+		done; done
 	done
 }
 underscored_label() {
@@ -1332,7 +1360,7 @@ cases="only_trunk only_trunk_pr_names_itself only_trunk_and_the_pr every_branch_
 	trunk_silent_settings_on_development development_unfetched_settings_on_the_pr single_branch_clone clone_that_fetched_only_the_pr
 	single_branch_clone_with_the_prs_settings single_branch_clone_no_answer single_branch_clone_hidden_head stale_origin_head single_branch_clone_no_settings
 	no_origin head_is_no_branch head_is_no_branch_without_settings merge_asks_once given_base_is_whole one_place base_matrix
-	clones_that_hide_a_base numeric_branch_names blobless_clones new_remote_branch untracked_dead_links underscored_label
+	clones_that_hide_a_base wildcard_rule_one_branch numeric_branch_names blobless_clones new_remote_branch dead_links_in_the_checkout underscored_label
 	switched_origin switched_from_no_settings given_base_never_fetched post_release_stays_pinned prune_checks_its_base broken_settings_links safety_notes_add_up two_remotes bold_notes bold_merge_rules literal_marker_paths"
 run() { # run <case>: in a folder of its own, so cases run side by side
 	when=$1 s=$root/$1 rc=0
