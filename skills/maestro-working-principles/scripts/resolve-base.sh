@@ -377,7 +377,7 @@ require_confirmation() {
 }
 
 fetch_new_branches() {
-	local refs live
+	local refs live attempt
 	live=$(GIT_TERMINAL_PROMPT=0 git ls-remote --refs "$base_remote" 'refs/heads/*' 2>/dev/null </dev/null) ||
 		base_fail "can't list $base_remote's branches; one may name another base"
 	refs=$(git for-each-ref --format='%(objectname) %(refname:strip=3)' "refs/remotes/$base_remote")
@@ -385,9 +385,12 @@ fetch_new_branches() {
 		{ line = $1 " " $2; sub(/ refs\/heads\//, " ", line) }
 		NR == FNR { held[line] = 1; next }
 		!(line in held)' <(printf '%s\n' "$refs") <(printf '%s\n' "$live"))" ] || return 0
-	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-prune --no-prune-tags --no-write-fetch-head --recurse-submodules=no \
-		"$base_remote" >/dev/null 2>&1 </dev/null ||
-		base_fail "can't fetch $base_remote's new branches, and one may name another base; run git fetch $base_remote"
+	for attempt in 0 1 2 3 4 5; do
+		[ "$attempt" = 0 ] || sleep "0.0$((RANDOM % 9 + 1))"
+		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-prune --no-prune-tags --no-write-fetch-head --recurse-submodules=no \
+			"$base_remote" >/dev/null 2>&1 </dev/null && return 0
+	done
+	base_fail "can't fetch $base_remote's new branches, and one may name another base; run git fetch $base_remote"
 }
 check_fetched_bases() {
 	local oid branch base by broken text refs tips remote other=''
