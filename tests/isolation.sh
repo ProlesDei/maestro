@@ -156,10 +156,16 @@ FORGE="gitlab.${tmp##*/}" NO_DEFAULT=1 expect 1 bash "$prune" --dry-run
 grep -Fq 'no trusted base branch' "$tmp/err"
 [[ ! -e $tmp/called ]]
 echo 'ok: GitLab prune removes merged branches and keeps PR worktrees and evidence without calling gh'
+repo_conflict() {
+	expect 10 bash "$@"
+	grep -Fiq 'unset or fix GH_REPO' "$tmp/err"
+	if grep -Eiq 'by hand|manual' "$tmp/err"; then exit 1; fi
+	[[ ! -s $tmp/out && ! -e $tmp/called ]]
+}
 for mirror in "$tmp/source" "file://$tmp/source"; do
 	git remote set-url origin "$mirror"
 	GH_REPO=team/unrelated git_only
-	GH_REPO=team/unrelated expect 7 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+	GH_REPO=team/unrelated repo_conflict "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
 	[[ ! -e $tmp/called && -d $ev ]]
 done
 echo 'ok: local and file mirrors refuse GH_REPO before pruning or merging'
@@ -168,8 +174,13 @@ git remote add upstream .
 git_only
 FORGE=$(printf %s "${tmp##*/}" | tr "[:upper:]" "[:lower:]")
 export FORGE GH_HOST="$FORGE" EXPECTED=origin
-GH_REPO=team/upstream expect 7 bash "$qa/merge-gate.sh" 21
-GH_REPO=team/upstream expect 7 bash "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+GH_REPO=team/upstream repo_conflict "$qa/merge-gate.sh" 21
+GH_REPO=team/upstream repo_conflict "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+GH_REPO=team/upstream repo_conflict "$wp/on-github.sh" test
+GH_REPO=team/upstream repo_conflict "$wp/pr.sh" merge 21 --merge
+GH_REPO=team/upstream repo_conflict -c 'source "$1"; maestro_pr merge 21 --merge' _ "$wp/pr.sh"
+GH_REPO=team/upstream GH_HOST='' repo_conflict "$qa/merge-reviewed.sh" 21 "$stable" dev "$dev"
+echo 'ok: GH_REPO conflicts stop QA and PR commands with exit 10 and no manual fallback'
 GH_REPO=team/upstream git_only
 [[ ! -e $tmp/called && -d $ev ]]
 expect 0 bash "$prune"
