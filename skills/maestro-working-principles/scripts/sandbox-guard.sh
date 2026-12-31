@@ -266,6 +266,15 @@ resolve() { # absolute, physical path; parts that don't exist yet are kept as wr
 entry_path() { case $1 in /* | \~ | \~/*) return 0 ;; *) return 1 ;; esac; }
 value_path() { [[ ! $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]] || file_uri "$1"; }
 
+linked_under() {
+	local file=$1 dir=$2 info match
+	[[ -f $file && -d $dir ]] || return 1
+	info=$(stat -Lc '%h %i' "$file" 2>/dev/null || stat -Lf '%l %i' "$file" 2>/dev/null) || return 0
+	[[ ${info%% *} != 1 ]] || return 1
+	match=$(find "$dir" -type f -inum "${info#* }" -exec test "$file" -ef {} \; -print 2>/dev/null) || return 0
+	[[ -n $match ]]
+}
+
 overlaps() { # one path equals the other or sits inside it
 	local a b
 	local -a paths values
@@ -277,6 +286,7 @@ overlaps() { # one path equals the other or sits inside it
 			case $a in "$b"*) return 0 ;; esac
 			case $b in "$a"*) return 0 ;; esac
 			[[ ${a%/} -ef ${b%/} ]] && return 0
+			linked_under "${a%/}" "$b" && return 0
 		done
 	done
 	return 1

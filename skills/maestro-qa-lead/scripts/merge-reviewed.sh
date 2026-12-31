@@ -66,6 +66,7 @@ release_url=$(post_release_url "$trusted")
 merge_at_base() {
 	local base=$1
 	check_open_pr
+	enforce_merge_rules
 	out=$(maestro_pr merge "$pr" --merge --match-head-commit "$head" 2>&1) || true
 }
 merge_at_base "$base"
