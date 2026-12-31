@@ -12,9 +12,9 @@ Refuse, with the reason and writing nothing, if the ticket on the ticket board s
 
 ## Phase A step 5
 
-On a ticket, if the latest review verdict (`Review:`, or review's `Kickback:` or `Rereview:`) is at `H` and newer than the latest `Handoff:`, it stands unless the prompt approves `H` or the prompt or a later `Answer:` (step 1) drops findings. If it stands, clean up as Phase G step 5 says and reply with that verdict's first line; if a `Rereview: QA at <H>` came after it, first post it again on the PR and the ticket as Phase G step 2 says, since QA couldn't read it.
+Before reusing a verdict, check the latest ruling on a legacy `Escalation: review at <H>`. Treat the caller's ruling or a trusted `Answer:` as `--approved <H>` only if it explicitly says yes to that escalation. On `Answer: no` or a ruling that leaves a finding standing, skip the GO shortcut and carry the blocker to Phase F, even if the prompt includes the flag. Never resume GO on a missing, unclear or conflicting ruling.
 
-If the latest `Answer:` to review's `Escalation: review at <H>` gives the owner's yes and the prompt doesn't name `--approved <H>`, refuse as step 4 says and reply `Next: maestro-code-review <id> --approved <H>`.
+On a ticket, if the latest review verdict (`Review:`, or review's `Kickback:` or `Rereview:`) is at `H` and newer than the latest `Handoff:`, it stands unless a ruling resumes review at `H` or the prompt or a later `Answer:` (step 1) drops findings. If it stands, clean up as Phase G step 5 says and reply with that verdict's first line; if a `Rereview: QA at <H>` came after it, first post it again on the PR and the ticket as Phase G step 2 says, since QA couldn't read it.
 
 If the latest `Handoff:` names a head other than the PR's, give NO-GO and ask for a fresh handoff at the PR head.
 
@@ -24,7 +24,7 @@ Read the ticket: each acceptance criterion word for word, `areas`, the latest `H
 
 ## Phase F
 
-If the latest comment is an `Answer:` to your other `Escalation: review at <H>`, give GO or NO-GO. An answer that says no, or leaves a finding standing, is a blocker, and so is a change that needs the owner's yes without `--approved <H>`.
+If the latest comment is an `Answer:` to your other `Escalation: review at <H>`, give GO or NO-GO. An answer that says no or leaves a finding standing is a blocker.
 
 ## Phase G step 1
 

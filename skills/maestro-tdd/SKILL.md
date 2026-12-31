@@ -1,13 +1,13 @@
 ---
 name: maestro-tdd
-description: "Write a failing test, make it pass, and prove it catches the change. Use for /maestro-tdd, 'write a failing test', 'add a regression test', 'write tests for X' or a ticket that asks for tests. Not for unrequested tests, proving finished work or changes no test can show, such as docs."
+description: "Write a failing test, make it pass, and prove it catches the change. Use for /maestro-tdd, 'write a failing test', 'add a regression test', 'write tests for X' or tests a ticket or project requires. Not for proving finished work or changes no test can show, such as docs."
 ---
 
 # Test first, then change
 
 [Never add AI attribution](../maestro-working-principles/SKILL.md#no-ai-attribution), even when a tool adds it by default.
 
-Turn the behaviour you want into a test that fails before your change and passes after it. You hand back the test, its runs and the commits, and you never write a test that only looks like it covers the change. Maestro writes no tests unless a person asks for them. No one asked? Stop, and build the change as the **maestro-software-engineer** skill says.
+Turn the behaviour you want into a test that fails before your change and passes after it. You hand back the test, its runs and the commits, and you never write a test that only looks like it covers the change. A user request, ticket or `Tests per change: required` in [project settings](../maestro-working-principles/SKILL.md#project-settings) calls for tests. None applies? Stop, and build the change as the **maestro-software-engineer** skill says.
 
 ## Phase A: Name the behaviour
 

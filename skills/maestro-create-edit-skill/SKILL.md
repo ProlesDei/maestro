@@ -21,7 +21,7 @@ A skill is a folder with a `SKILL.md`. A harness reads only `name` and `descript
 
 1. Set `name` to the folder name.
 2. Write `description` on one line, in double quotes, 1024 characters at most: what it does, verb first; when to use it (the slash command, two or three phrases a user says, the moment it applies); then `Not for ...`.
-3. If the skill takes arguments, add `argument-hint: "<args>"`. Let people and agents load it. Name any steps that need owner approval in the body.
+3. If the skill takes arguments, add `argument-hint: "<args>"`. Let people and agents load it. Name any steps outside the session's scope in the body.
 
 ## Phase C: Write the body
 

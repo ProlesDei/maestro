@@ -7,6 +7,8 @@ description: "Prove each acceptance criterion on running code at one commit. Use
 
 "Done" is a claim; the proof is a set of outputs a skeptic can check, tied to one commit. Reading the code or a summary is not proof. You prove and never fix: a failure goes back to the build with its evidence.
 
+For PRs, apply [project settings](../maestro-working-principles/SKILL.md#project-settings) before the proof table. Use `Screen proof` for changed screens. With `App in PR: no`, use unit and interaction results and rendered stories in place of live HTTP and browser runs. Record deferred `E2E tests` under `RC checks` when `E2E runs on: release`.
+
 ## Phase A: Pin what you prove
 
 1. Check that the worktree is clean and record its head SHA. Prove the change at that commit, except for proof carried in step 4.

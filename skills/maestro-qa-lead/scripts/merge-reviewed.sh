@@ -6,8 +6,9 @@
 # an untested base (main moved, touching none of the PR's files), M on
 # stdout; 5: not merged (queued, auto-merge or refused), with gh's reason
 # and the auto-merge state; 6: gh or git couldn't read the state, so reread the PR;
-# 7: origin isn't on GitHub or gh is missing (on-github.sh). Each but
-# 0 and 2 gives its reason in one stderr line.
+# 7: origin isn't on GitHub or gh is missing (on-github.sh).
+# Exit 8 leaves the PR open for an outside merger named in the base's
+# settings or notes. Exit 9 stops before merge on a settings error.
 set -euo pipefail
 die() { printf 'merge-reviewed: %s\n' "${2//$'\n'/ }" >&2; exit "$1"; }
 [[ $# == 4 ]] || die 2 'usage: merge-reviewed.sh pr head base tested_base'
@@ -48,9 +49,27 @@ if [[ $remote != "$tested_base" ]]; then
 	both=$(LC_ALL=C comm -12 <(LC_ALL=C sort <<<"$ours") <(LC_ALL=C sort <<<"$theirs") | sed -n 1,3p | paste -sd, -)
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
+principles=$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts
+rules=$(bash "$principles/setting.sh" lines --commit "$remote" 'Merged by') || exit 9
+while IFS= read -r rule; do
+	case $rule in
+	'Merged by: qa') ;;
+	'Merged by: outside') die 8 'Merged by: outside, leave the PR open' ;;
+	'Merged by: outside if '*)
+		marker=${rule#Merged by: outside if }
+		case $marker in
+		\~/*) [[ -n ${HOME-} ]] || die 9 'no home for Merged by marker'
+			marker=$HOME/${marker#*/} ;;
+		/*) ;;
+		*) die 9 'invalid Merged by marker' ;;
+		esac
+		[[ ! -e $marker ]] || die 8 'Merged by: outside on this machine, leave the PR open' ;;
+	'Merged by:'*) die 9 'invalid Merged by rule' ;;
+	esac
+done <<<"$rules"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
 release_url=
-if trusted=$(bash "$(dirname -- "${BASH_SOURCE[0]}")/../../maestro-working-principles/scripts/resolve-base.sh" "$base"); then
+if trusted=$(bash "$principles/resolve-base.sh" "$base"); then
 	release_url=$(post_release_url "$trusted")
 else
 	echo 'merge-reviewed: no Post-release check: no trusted base branch to read it from' >&2

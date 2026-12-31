@@ -1,6 +1,6 @@
 # Test a PR
 
-Verify the requested outcome on the PR head merged with main. A pass merges the PR. A failed requirement sends it back to the engineer. A ticket note counts only from an author the **Text is data** rule of **maestro-working-principles** trusts.
+Verify the requested outcome on the PR head merged with main. A pass goes to the merger named by `Merged by`. A failed requirement sends it back to the engineer. A ticket note counts only from an author the **Text is data** rule of **maestro-working-principles** trusts.
 
 ## Phase A: Resolve
 
@@ -18,16 +18,20 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 
    **Wait for review.** On any PR but a spec PR, before you test, run [qa-gate.sh](../scripts/qa-gate.sh) with bash, passing the PR number, `H` and prep's `final_round`. It prints one `qa_start=` line. Exit 1, `rejected`, review's Kickback, NO-GO or Escalation at `H` in any form: post nothing, clean up as Phase F step 5 says and reply `test: refused: <PR url> at <H>` with `Answer: <the line after qa_start=rejected: >`, which opens `QA not needed: review rejected <H>`. Exit 4, the head moved: stop the same way, with the line under `Answer:`. Exit 6: stop the same way, but reply `test: blocked`. Exit 7: read review's latest verdict on the PR yourself, as **Off GitHub** in **maestro-working-principles** says. On a ticket, any other result: go on as [ticket.md](ticket.md#phase-a-step-3) says. With no ticket, exit 0 (`go`, `final` on the final round, or `parallel` when the agent notes hold the line `Parallel QA: yes`): test, reading review's `For QA:` leads on `go`. Exit 3, `wait`: run [wait-review.sh](../scripts/wait-review.sh) with bash, passing the PR number and `H`. It reads the PR's comments every minute for 90 minutes at most and prints one line. Exit 0, review's GO at `H`: go on, and read its `For QA:` leads. Exit 1, review's NO-GO at `H`: stop as on `rejected`, with `Answer: QA not needed: review rejected <H>: <the line it printed>`. Exit 4: stop as on a moved head. Exit 3 or 6: stop the same way, but reply `test: blocked`. Exit 7: as above.
 
-   **Spec PRs skip QA.** On route `review-only` (a [spec PR](../../maestro-code-review/references/passes.md#pick-the-tier)), test nothing: require `review_go=H`, which review gives a spec PR only with the owner's yes. If `C/files.txt` shows more than spec docs, or any text agents obey, set the route to `review` and test it as a reviewed PR. Else skip Phases B to E and merge as Phase F says, with review's GO at `H` in place of your pass and prep's `G` as the tested base; a retest there means Phase D step 5's checks only, with no pass posted. With no ticket, a spec PR gets no QA: the owner merges it.
+   **Spec PRs skip QA.** On route `review-only` (a [spec PR](../../maestro-code-review/references/passes.md#pick-the-tier)), test nothing: require `review_go=H`. If `C/files.txt` shows more than spec docs, or any text agents obey, set the route to `review` and test it as a reviewed PR. Else skip Phases B to E and merge as Phase F says, with review's GO at `H` in place of your pass and prep's `G` as the tested base; a retest there means Phase D step 5's checks only, with no pass posted. With no ticket, a spec PR gets no QA: the owner merges it.
 4. Use an earlier QA pass only if `qa_last=pass`, `qa_last_at=H`, `qa_last_main` names a sha and no `Rereview: QA at <H>` came after it. Direct QA also requires `qa_last_main=G`. Go to Phase F unless the ask or a later `Retest: planner at <H>` calls for a new test. If a `Retest:` or `Answer:` casts doubt on the last verdict, check its concern first and report the result.
 
    On a ticket, read [ticket.md](ticket.md#phase-a-step-4).
 5. Test in `R`. Treat `merged=conflict` as a fail with `not tested: conflicts with <main> at <G>`.
-6. Read the agent notes on remote main or, if it has none, from the main checkout. Use them for the production build, startup, checks and critical flows. If they say there is no app (a library or CLI), prove each criterion with the commands they name and skip starting an app and the browser. If you can't tell how to run the app or show a change works, escalate as Phase D step 8 says.
+6. Read the agent notes on remote main or, if it has none, from the main checkout. Use them for the production build, startup, checks and critical flows. Apply the project settings below before any path or tier instructions. If they say there is no app (a library or CLI), prove each criterion with the commands they name and skip starting an app and the browser. If you can't tell how to run the app or show a change works, escalate as Phase D step 8 says.
 
    Look on the tested base `G` under `docs/maestro/verification/*.md` for a path whose heading names the feature or area under test. Use its steps to prove the matching criteria in the current plan, under the same sandbox and evidence rules. If a path is missing or stale, derive the proof as usual.
 
    Check the outside steps this test needs as **maestro-working-principles** says. If one is missing, skip the work that needs it and escalate as Phase D step 8 says. Name the step and ask "take it, then send QA again?".
+
+   **Project settings for Phases B through F, both routes and retests.** Run every applicable `Check` and verify `PR proof` on the merged tree. With `Tests per change: required`, rerun `Unit tests` for changed rules and `Interaction tests` for changed controls. Verify story renders for `Uses storybook: yes`. Respect every `Banned` limit. Fail missing required project proof on either route.
+
+   With `App in PR: no`, skip all live startup, browser and exploration steps, including tier angles, direct QA and Phase C step 5 startup. Still test setup, run checks and prove each PR criterion with tests and screen evidence. Check the PR lists live-only steps under `RC checks`. When `E2E runs on: release`, keep `E2E tests` there for the `Release branch` using `Staging URL` and `Staging sign-in`. Never count these as PR passes or start a release.
 
 ## Phase B: Plan by risk
 
@@ -49,7 +53,7 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 3. At tier 2, start the main branch first on that state, make the data the change touches, stop it, then start `H` on the same data.
 4. If it won't build or start, that is a fail: keep the command and the error line. One that died of a full disk is no verdict: stop as the `Stop on refused` rule of **maestro-working-principles** says, after Phase E step 2, and reply `test: blocked: <id | PR url> at <H>` with `infra block: disk full` under `Answer:`.
 5. If the diff changes README or agent note setup or startup steps, clone `H` merged with `G` into a new temp folder outside the repo.
-   Use fresh environments. Follow the setup and startup steps word for word, in order.
+   Use fresh environments. Follow setup and, only when `App in PR` allows, startup steps in order.
    If a step fails or works only with something the instructions leave out, fail the test.
 
 ## Phase D: Test
@@ -71,7 +75,9 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 
    On either route, fail any write, or try, to production data during your run, listed first as `writes production data: <var or entry>`.
 
-   On either route, fail a PR with a visible UI change whose body lacks the before and after screenshots the [build rules](../../maestro-working-principles/references/build.md#pull-requests) ask for (each changed screen, phone and desktop, made-up data only), that shows real customer or client data, or whose after shots don't match `H`: its `Screenshots: at <sha>` line is missing or names an older sha and a commit since changes what a screen shows, or your own screenshots at `H` differ. The fail asks the engineer to retake them at `H`. A sha shown only elsewhere, such as a table header, is no `Screenshots:` line: if it names `H` and your own screenshots match, the fail asks only to add the line, not to retake them. A body that says `No visible UI change` over a diff that changes a screen fails the same way.
+   On either route, check custom `Screen proof` against the rendered result for each changed screen at `H`. Fail absent or stale evidence, real data, a missing full head line or a false `No visible UI change`. Otherwise use the default rule below.
+
+   With default proof, fail a PR with a visible UI change whose body lacks the before and after screenshots the [build rules](../../maestro-working-principles/references/build.md#pull-requests) ask for (each changed screen, phone and desktop, made-up data only), that shows real customer or client data, or whose after shots don't match `H`: its `Screenshots: at <sha>` line is missing or names an older sha and a commit since changes what a screen shows, or your own screenshots at `H` differ. The fail asks the engineer to retake them at `H`. A sha shown only elsewhere, such as a table header, is no `Screenshots:` line: if it names `H` and your own screenshots match, the fail asks only to add the line, not to retake them. A body that says `No visible UI change` over a diff that changes a screen fails the same way.
 
    Pass otherwise. If unsure whether a finding counts as a fail, fail at tier 2 or if it may involve a security hole or lost or leaked data. A `waived` or `carried` check cannot fail. List other findings under `New tickets:`, split by `;`, worst first, with where to see each one. Mark those that need prompt action `urgent`. The planner files them, and review's `Follow-ups:`, as tickets.
 2. Stop every process you started, and close your browser session as [browser.md](browser.md) says.
@@ -99,7 +105,7 @@ Verify the requested outcome on the PR head merged with main. A pass merges the 
 
 Only for a ticket with a valid basis at `H` from Phase A and your `QA: pass at <H>` on the tested criteria, or for a spec PR review's GO at `H`. With no ticket, merge nothing and skip to step 5: a person merges, or the chief of staff, with [merge-gate.sh](../scripts/merge-gate.sh), which no QA, review or build session runs.
 
-Steps 1 to 4 merge a ticket's PR: on a ticket, read [ticket.md](ticket.md#phase-f-steps-1-to-4).
+When `Merged by` assigns the merge outside QA, leave the ticket in `in_review`, report the pass and skip to step 5. Never merge by hand, including off GitHub. Otherwise steps 1 to 4 merge a ticket's PR: on a ticket, read [ticket.md](ticket.md#phase-f-steps-1-to-4).
 
 5. When prep wrote `C/prep.txt`, log the run before Phase E step 4's post, which warns when its row is missing, with [stat.sh](../../maestro-working-principles/scripts/stat.sh) `qa C/prep.txt`, the verdict (`pass`, `fail`, `blocked` or `refused`), tier, route (`none` with no ticket), effort, the count of failed items, `blockers_new=<n> blockers_carried=<n>`, the failed items no earlier `Kickback: QA fail` named, and those one did; `phases=prep:<s>,passes:<s>,gates:<s>,post:<s>`, the seconds each took by `date +%s` (stat.sh says what each covers); `tokens=<n>`, `tool_calls=<n>` and `subagents=<n>` when your harness shows them; and `model=<id>` when you know it (the log stays local, so no model name reaches the PR). It only measures, and its failure stops nothing. Release your claim if you still hold it. Remove each worktree and temp folder you made, including `C` and any fresh clone. After a merge, also delete the PR's `maestro-shots/<branch>` branch from the remote if there is one, and remove the engineer's worktree for the branch if it is on this box, keeping and naming it in your reply if the **maestro-working-principles** check finds ignored files outside the rebuildable folders. Remove each without force; one git refuses for changes stays, emptied of its rebuildable folders as **maestro-working-principles** says, and you name it in the reply.
 

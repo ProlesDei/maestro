@@ -114,5 +114,15 @@ check "usage: no target" 2 usage "x"
 check "usage: both" 2 usage "x" 7 --file "$s/body.md"
 check "missing file" 6 "can't read" "x" --file "$s/none.md"
 
+git remote set-url origin "$s/offline"
+check "offline diff without settings uses default proof" 0 '^ok$' "$shots
+Screenshots: at $head
+$rv" --file "$s/body.md" --diff-from main
+mkdir .maestro
+printf 'Settings format: 2\nScreen proof: story report\n' >.maestro/project.conf
+check "offline diff cannot trust local settings" 9 "can't tell the base branch" "$shots
+Screenshots: at $head
+$rv" --file "$s/body.md" --diff-from main
+
 [ "$fail" = 0 ] && echo "ok: pr-body-lint tests passed"
 exit "$fail"
