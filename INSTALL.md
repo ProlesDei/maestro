@@ -140,6 +140,8 @@ bash "$tools/scripts/onboard-check.sh"
 
 Review the [starter settings](skills/maestro-working-principles/references/project.conf) that `--template` prints. It adds the base branch and any check and test commands it finds in package scripts or a Makefile. The starter requires tests, bans paid APIs and bars agents from pushing, opening PRs or merging into `main`. Pick an integration branch if your default is `main`. Have the team save its choices in `.maestro/project.conf`. The default branch must name the base in its settings or agent notes. Put the rules on the base. Without a settings file, existing installs keep their defaults.
 
+Copy the project ID, base and check command from `projects/<id>/PROJECT.md` into `Project`, `Base branch` and `Check` in `.maestro/project.conf`. Set `Merged by` to match who merges.
+
 The [release example](skills/maestro-working-principles/references/release.conf) moves app checks to staging and leaves fleet merges to a batch verifier. Replace the fleet marker and staging URL, check the data settings and review each accepted gap before use.
 
 The check reads local settings and notes so you can check edits before committing. Use lines headed `Board:`, `Start the app:`, `Sensitive paths:` and `Critical flows:` alongside the two data settings above. It looks for PR workflows or other CI config, a test command and file, and staging access details. It reads branch protection with GitHub GET requests and compares the notes at both remote tips. Fetch both branches first. Missing commits and denied reads count as `unknown`.

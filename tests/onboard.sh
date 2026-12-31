@@ -53,11 +53,11 @@ lacks() { if grep -qF -- "$1" "$s/out"; then fail "unexpected $1"; fi; }
 check_file() { bash "$wp/scripts/setting.sh" check --file "$conf" >/dev/null || fail "invalid settings"; }
 run 2 --other
 run 1
-for gap in 'project settings' 'hosted CI' tests staging 'protected trunk' 'agent notes'; do
+for gap in 'project settings' 'settings on base' Project Check 'Merged by' 'hosted CI' tests staging 'protected trunk' 'agent notes'; do
 	has "missing: $gap"
 done
 for line in '### Ticket: ' 'Goal: ' '1. ' '2. ' 'Not handled: ' 'Areas: ' 'Fields: '; do
-	[ "$(grep -c "^$line" "$s/out")" = 6 ] || fail "drafts: $line"
+	[ "$(grep -c "^$line" "$s/out")" = 10 ] || fail "drafts: $line"
 done
 [ ! -e "$conf" ] || fail 'wrote settings'
 git remote set-url origin "$s/unavailable"
@@ -68,6 +68,13 @@ git -C "$s/source" switch -qc main
 run 0 --template
 has 'Base branch: development'
 has 'PRs targeting main'
+sed 's/^Base branch: development$/Base branch: main/' "$s/out" >"$conf"
+run 1
+has 'missing: base branch'
+has 'the project bans PRs into main'
+has 'missing: settings on base'
+rm "$conf"
+echo 'ok: a ban on PRs into the selected base blocks onboarding'
 git -C "$s/source" switch -q trunk
 run 0 --template
 has 'Base branch: trunk'
@@ -82,6 +89,10 @@ commit_source() {
 	git fetch -q origin
 }
 commit_source
+run 1
+has 'ok: settings on base'
+for gap in Project Check 'Merged by'; do has "missing: $gap"; done
+echo 'ok: missing project id, check command and merge rule each get a draft'
 rules() { bash "$wp/scripts/setting.sh" rules >"$s/out" 2>"$s/err" || fail 'read trusted settings'; }
 rules
 for part in 'Tests per change: required' '[unit]' '[wire]' '[screen]' 'fails' 'front-end guards' 'double press' 'stale replies' 'paid API' 'main'; do
@@ -94,6 +105,7 @@ cp "$wp/references/release.conf" "$conf"
 check_file
 check_template_base "$conf"
 grep -qx 'Base branch: development' "$conf"
+grep -qx 'Project: bltz' "$conf"
 echo 'ok: templates never ban PRs into their own base'
 grep -qx 'Check: pnpm check:fast' "$conf"
 if grep -q '^Check: pnpm check ' "$conf"; then fail 'conditional check in command list'; fi
@@ -104,6 +116,15 @@ grep -q '^E2E runs on: release' "$conf"
 echo denied >"$s/mode"
 run 1
 has 'accepted: hosted CI'
+has 'accepted: protected development'
+has 'ok: Project'
+has 'ok: Check'
+has 'missing: Merged by'
+has 'fleet marker'
+echo 'ok: release settings identify the project, accept development protection and flag the fleet marker placeholder'
+sed '/^Accepted gap: protected development$/d' "$conf" >"$s/local"
+mv "$s/local" "$conf"
+run 1
 has 'unknown: protected development'
 has 'unknown: protected trunk'
 has 'missing: staging'
@@ -134,6 +155,8 @@ has 'Unit tests: pnpm test'
 has 'Check: pnpm run check'
 cp "$s/out" "$conf"
 cat >>"$conf" <<'RULES'
+Project: sample
+Merged by: qa
 Staging URL: ask the owner
 Staging sign-in: password
 RULES
@@ -176,7 +199,8 @@ mv "$s/changed" "$conf"
 printf 'on:\n  pull_request:\n' >.github/workflows/check.yml
 echo ok >"$s/mode"
 cp AGENTS.md "$s/source/"
-git -C "$s/source" add AGENTS.md
+cp "$conf" "$s/source/$conf"
+git -C "$s/source" add AGENTS.md "$conf"
 git -C "$s/source" -c user.name=t -c user.email=t@t commit -qm notes
 run 1
 has 'unknown: same notes on default and base'
@@ -184,9 +208,16 @@ git fetch -q origin
 run 1
 has 'missing: same notes on default and base'
 echo 'Accepted gap: same notes on default and base' >>"$conf"
+git -C "$s/source" switch -q team/base
+mkdir -p "$s/source/.maestro"
+cp "$conf" "$s/source/$conf"
+commit_source
+git -C "$s/source" switch -q trunk
 run 0
 has 'accepted: same notes on default and base'
 lacks '### Ticket:'
+cp "$conf" "$s/source/$conf"
+commit_source
 git -C "$s/source" branch -f team/base HEAD
 git fetch -q origin
 run 0
@@ -240,6 +271,9 @@ has 'missing: tests'
 [ ! -e unexpected ] || fail 'executed a command'
 cat >"$conf" <<'RULES'
 Settings format: 2
+Project: sample
+Check: make check
+Merged by: outside
 Accepted gap: hosted CI
 Accepted gap: tests
 Accepted gap: staging
@@ -249,6 +283,11 @@ Accepted gap: protected trunk
 RULES
 rm AGENTS.md .github/workflows/check.yml
 echo 'Base branch: team/base' >>"$conf"
+git -C "$s/source" switch -q team/base
+mkdir -p "$s/source/.maestro"
+cp "$conf" "$s/source/$conf"
+commit_source
+git -C "$s/source" switch -q trunk
 run 0
 for item in 'hosted CI' tests staging 'agent notes' 'protected team/base' 'protected trunk'; do
 	has "accepted: $item"
@@ -263,17 +302,22 @@ mkdir .maestro
 echo ok >"$s/mode"
 cat >"$conf" <<'RULES'
 Settings format: 2
+Project: sample
+Check: make check
+Merged by: qa
 Accepted gap: hosted CI
 Accepted gap: tests
 Accepted gap: staging
 RULES
 cat >AGENTS.md <<'NOTES'
 Board: local
-Start the app: make start
+Start the app in a worktree: make start
 Sensitive paths: auth
 Critical flows: sign in
 **Sandbox env**: none
 **Production data**: none
+- **Sandbox env:** none
+- **Production data:** none
 NOTES
 git add AGENTS.md "$conf"
 git -c user.name=t -c user.email=t@t commit -qm bold
@@ -288,6 +332,7 @@ git -c user.name=t -c user.email=t@t commit -qam bullets
 bash "$wp/scripts/sandbox-guard.sh" >"$s/out" 2>"$s/err" || fail 'guard rejected bullets'
 run 0
 has 'ok: agent notes'
+echo 'ok: start instructions allow context before the colon'
 echo 'ok: onboarding and the sandbox guard reject bold labels and accept bullets'
 
 git init -q -b "team's-main" "$s/upstream"
@@ -383,3 +428,41 @@ run 1 --template
 lacks 'Base branch:'
 [ "$(git count-objects -v)" = "$objects" ] || fail 'fetched missing settings'
 echo 'ok: unreadable settings prevent a fallback to the base in the notes'
+
+git init -q -b main "$s/remote"
+git -C "$s/remote" -c user.name=t -c user.email=t@t commit -qm start --allow-empty
+git -C "$s/remote" switch -qc development
+mkdir "$s/remote/.maestro"
+echo 'Base branch: development' >"$s/remote/$conf"
+git -C "$s/remote" add "$conf"
+git -C "$s/remote" -c user.name=t -c user.email=t@t commit -qm settings
+git -C "$s/remote" switch -q main
+git clone -q -b development "$s/remote" "$s/integration"
+cd "$s/integration"
+rc=0
+bash "$wp/scripts/resolve-base.sh" >"$s/out" 2>"$s/resolver" || rc=$?
+[ "$rc" = 9 ] || fail 'expected unconfirmed base'
+run 1
+has 'missing: base branch'
+has 'missing: settings on base'
+grep -Fxf "$s/resolver" "$s/err" >/dev/null || fail 'missing resolver error'
+echo 'ok: onboarding reports the resolver error for a base named only on development'
+
+git switch -qc feature origin/main
+mkdir -p .maestro
+printf 'Settings format: 2\nProject: sample\nCheck: make check\nMerged by: qa\n' >"$conf"
+run 1
+has 'missing: settings on base'
+git add "$conf"
+git -c user.name=t -c user.email=t@t commit -qm settings
+run 1
+has 'missing: settings on base'
+echo 'ok: uncommitted and feature-only settings do not count as settings on base'
+
+printf '%s\n' '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' >package.json
+touch sample.test.ts
+run 0 --template
+lacks 'Unit tests:'
+run 1
+has 'missing: tests'
+echo 'ok: the npm placeholder does not count as a test command'

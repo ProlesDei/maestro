@@ -44,7 +44,9 @@ elif [ -f yarn.lock ]; then manager=yarn
 elif [ -f bun.lock ] || [ -f bun.lockb ]; then manager=bun
 fi
 command_for() {
-	if [ -f package.json ] && jq -e --arg key "$1" '.scripts[$key] | strings | test("\\S")' package.json >/dev/null 2>&1; then
+	if [ -f package.json ] && jq -e --arg key "$1" '
+		.scripts[$key] | strings | test("\\S") and . != "echo \"Error: no test specified\" && exit 1"
+	' package.json >/dev/null 2>&1; then
 		if [ "$1" = test ]; then echo "$manager test"; else echo "$manager run $1"; fi
 	elif [ -f Makefile ] && grep -Eq "^$1[[:space:]]*::?([^:=]|$)" Makefile; then
 		echo "make $1"
@@ -92,11 +94,62 @@ get() {
 state=missing
 if [ -f "$conf" ] && bash "$scripts/setting.sh" check --file "$conf" >/dev/null; then
 	valid=yes state=ok
-	accepted=$(get 'Accepted gap')
 fi
 report "$state" 'project settings' 'Set up project settings' 'Give every role the same project rules.' \
 	'The project has a .maestro/project.conf file.' 'setting.sh check --file .maestro/project.conf prints settings=ok.' \
 	'Changes to the installer.' "$conf"
+
+state=unknown base_oid='' resolved=''
+goal='Give every role the same usable PR target.'
+if [ -n "$base" ]; then
+	state=missing
+	if resolved=$(resolve_base --onboard "$default" "$default_oid") && [ "${resolved%% *}" = "$base" ]; then
+		state=ok
+	else
+		resolved=''
+	fi
+	if [ "$base" = main ] && get Banned | grep -Eiq '(PRs?|pull requests?) (targeting|into|to) main([^[:alnum:]_./-]|$)'; then
+		state=missing
+		goal='Choose an integration branch because the project bans PRs into main.'
+	fi
+	if [ "$base" = "$default" ]; then
+		base_oid=$default_oid
+	else
+		base_oid=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$base_remote" "refs/heads/$base" 2>/dev/null) || base_oid=''
+		base_oid=${base_oid%%[[:space:]]*}
+	fi
+fi
+report "$state" 'base branch' 'Confirm a base that allows pull requests' "$goal" \
+	'The default branch names the base in settings or agent notes.' 'resolve-base.sh returns that branch and no rule bans PRs into it.' \
+	'Changing branch protection.' "$conf, AGENTS.md or CLAUDE.md"
+
+state=unknown
+if [ -n "$base" ] && [ -z "$resolved" ]; then
+	state=missing
+elif [ -n "$base_oid" ] && GIT_ALLOW_PROTOCOL='' git ls-tree "$base_oid" -- "$conf" >/dev/null 2>&1; then
+	if GIT_ALLOW_PROTOCOL='' at "$base_oid:" "$conf"; then
+		state=missing
+		if [ -n "$valid" ] && [ "$text" = "$(tr -d '\r' <"$conf")" ]; then state=ok; fi
+	elif [ $? = 1 ]; then
+		state=missing
+	fi
+fi
+report "$state" 'settings on base' 'Publish project settings on the base branch' 'Make the local rules available to every role.' \
+	'The remote base contains .maestro/project.conf.' 'Its contents match the validated local settings.' \
+	'Changing the default branch.' "$conf"
+
+for key in Project Check 'Merged by'; do
+	state=ok
+	case $(get "$key") in '' | 'outside if /path/to/fleet-marker') state=missing ;; esac
+	case $key in
+	Project) goal='Identify the project on each PR.' proof='Project matches the project ID.' ;;
+	Check) goal='Give every role a check command.' proof='Check names a command that runs in the project.' ;;
+	'Merged by') goal='Name who merges each PR.' proof='Merged by names QA or an outside merger and uses a real fleet marker when conditional.' ;;
+	esac
+	report "$state" "$key" "Set $key in project settings" "$goal" "$proof" \
+		"setting.sh get returns the configured value on the base." 'Changing the workflow.' "$conf"
+done
+accepted=$(get 'Accepted gap')
 
 state=missing
 for f in .github/workflows/*.yml .github/workflows/*.yaml; do
@@ -176,7 +229,8 @@ for key in Board 'Start the app' 'Sandbox env' 'Production data' 'Sensitive path
 	case $key in
 	'Sandbox env' | 'Production data')
 		[ -z "$(get "$key")" ] || continue
-		if [ -n "$sandbox_notes" ] && lines "$key" "$sandbox_notes" | grep -q '[^[:space:]]'; then continue; fi ;;
+		if [ -n "$sandbox_notes" ] && text=$(<"$sandbox_notes") noted "$key" | lines "$key" | grep -q '[^[:space:]]'; then continue; fi ;;
+	'Start the app') grep -Eiq '^[#*[:space:]-]*(The )?Start the app([*[:space:]][^:]*)?:[*[:space:]]*[^[:space:]*]' <<<"$notes" && continue ;;
 	*) grep -Eiq "^[#*[:space:]-]*(The )?${key}[*]*:[*[:space:]]*[^[:space:]*]" <<<"$notes" && continue ;;
 	esac
 	missing="${missing:+$missing, }$key"
@@ -188,17 +242,14 @@ report "$state" 'agent notes' 'Fill in project instructions' "Document $missing.
 	'Board changes.' 'AGENTS.md or CLAUDE.md'
 
 compare_notes() {
-	local other f left right a b text
-	[ -n "$default_oid" ] && [ -n "$base" ] || return 2
+	local f left right a b text
+	[ -n "$default_oid" ] && [ -n "$base_oid" ] || return 2
 	[ "$default" != "$base" ] || return 0
-	other=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$base_remote" "refs/heads/$base" 2>/dev/null) || return 2
-	other=${other%%[[:space:]]*}
-	[ -n "$other" ] || return 2
 	local -x GIT_ALLOW_PROTOCOL=''
-	git ls-tree "$other" -- AGENTS.md CLAUDE.md >/dev/null 2>&1 || return 2
+	git ls-tree "$base_oid" -- AGENTS.md CLAUDE.md >/dev/null 2>&1 || return 2
 	for f in AGENTS.md CLAUDE.md; do
 		at "$default_oid:" "$f"; a=$? left=$text
-		at "$other:" "$f"; b=$? right=$text
+		at "$base_oid:" "$f"; b=$? right=$text
 		[ "$a" != 2 ] && [ "$b" != 2 ] || return 2
 		[ "$a" = "$b" ] && [ "$left" = "$right" ] || return 1
 	done
