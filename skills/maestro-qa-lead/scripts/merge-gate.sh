@@ -145,7 +145,7 @@ jq -rs --arg me "$me" '[.[][] | select(.author_association == "OWNER" or .author
 	die 6 "jq couldn't read PR $pr's escalations"
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
 [[ $oid != - ]] || die 9 "couldn't read $main"
-check_merge_policy --commit "$oid"
+check_gate_policy "$main" "$oid"
 check_setup "$main" "$oid" "$head"
 cmd=(merge "$pr" --merge --delete-branch --match-head-commit "$head")
 if [[ -n $dry ]]; then

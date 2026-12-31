@@ -515,6 +515,9 @@ base_pr 'a PR that names the base it already targets' plain names_base
 allowed
 direct 0 merged ''
 gate 0 "$would_merge" ''
+base_pr 'notes that name another base than the settings file, which decides' names_base notes_dev
+allowed
+gate 0 "$would_merge" ''
 base_pr 'a settings file that replaces a folder of that name' folder names_dev
 refused 8 'first .maestro/project.conf'
 direct 8 '' 'first .maestro/project.conf'

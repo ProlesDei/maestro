@@ -60,7 +60,7 @@ if [[ $remote != "$tested_base" ]]; then
 	[[ -z $both ]] || die 3 "base $base moved since QA pass: $remote changes $both"
 fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-policy.sh"
-check_merge_policy --commit "$remote"
+check_gate_policy "$base" "$remote"
 check_setup "$base" "$remote" "$head"
 source "$(dirname -- "${BASH_SOURCE[0]}")/post-release.sh"
 release_url=$(post_release_url "$trusted")
