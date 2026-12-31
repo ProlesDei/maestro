@@ -124,7 +124,7 @@ else
 	src="origin/$base's $conf" rc=1
 	[ -z "$tip" ] || { at "$tip:" "$conf"; rc=$?; }
 	[ $rc != 2 ] || fail "can't read $src"
-	if [ $rc = 1 ] && [ "$mode" = --settings ] && [ -z "$commit" ] && [ -f "$mainwt/$conf" ] &&
+	if [ $rc = 1 ] && [[ $mode == --settings || $cmd == check ]] && [ -z "$commit" ] && [ -f "$mainwt/$conf" ] &&
 		on_base "$base" && [ "$tip" = "$(git -C "$mainwt" rev-parse HEAD)" ] &&
 		! git -C "$mainwt" ls-files --error-unmatch -- "$conf" >/dev/null 2>&1; then
 		src="the main checkout's $conf"

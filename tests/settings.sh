@@ -110,10 +110,17 @@ st() { (cd "$s/p" && bash "$wp/setting.sh" "$@"); }
 conf "$s/p" 'Round cap: 9\nParallel QA: yes\n'
 is "no file outside the PR is no settings" 0 settings=none - -- st check
 is "a PR's own copy never counts" 0 '' - -- st get 'Round cap'
+conf "$s/w" 'Round cap: lots\n'
+is "get rejects an invalid untracked round cap" 9 '' "bad value for Round cap" -- st get 'Round cap'
+is "check --base rejects the same untracked round cap" 9 '' "bad value for Round cap" -- st check --base main
+is "check rejects the same untracked round cap" 9 '' "bad value for Round cap" -- st check
+is "rules still ignores the untracked file" 0 '' - -- st rules
 conf "$s/w" 'Round cap: 4\n'
 is "the main checkout's copy counts when origin/main has none" 0 4 - -- st get 'Round cap'
+is "check --base validates the untracked file" 0 settings=ok - -- st check --base main
 git -C "$s/w" checkout -q -b maestro/y
 is "but not from a main checkout on a PR branch" 0 '' - -- st get 'Round cap'
+is "check --base ignores an untracked file on a PR branch" 0 settings=none - -- st check --base main
 git -C "$s/w" checkout -q main
 land 'Round cap: 5\n'
 conf "$s/w" 'Round cap: 6\n'
