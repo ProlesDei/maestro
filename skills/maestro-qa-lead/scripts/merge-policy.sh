@@ -95,19 +95,20 @@ check_first_outside() {
 }
 
 check_pr_merge() {
-	local trusted branch oid pr_view key
+	local trusted branch oid pr_view key checked=''
 	if [[ -n ${maestro_checked_pr-} ]] && branch=$(jq -er '.baseRefName' <<<"${view-}") &&
 		key=$(merge_policy_key "$1" "$branch") && [[ $key == "$maestro_checked_pr" ]]; then
+		check_merge_policy --base "$branch"
+	else
+		pr_view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository,headRefOid) || die 6 "couldn't read PR $1"
+		trusted=$(bash "$2/resolve-base.sh" --merge) || return 9
+		read -r branch oid _ <<<"$trusted"
+		jq -e --arg base "$branch" '.state == "OPEN" and .baseRefName == $base and .isCrossRepository == false' <<<"$pr_view" >/dev/null ||
+			die 1 "expected an open PR in this repository targeting $branch"
+		check_merge_policy --commit "$oid"
+		checked=$(jq -r .headRefOid <<<"$pr_view")
+		check_setup "$branch" "$oid" "$checked"
 		enforce_merge_rules
-		return
 	fi
-	trusted=$(bash "$2/resolve-base.sh" --merge) || return 9
-	read -r branch oid _ <<<"$trusted"
-	pr_view=$(maestro_pr view "$1" --json state,baseRefName,isCrossRepository,headRefOid) || die 6 "couldn't read PR $1"
-	jq -e --arg base "$branch" '.state == "OPEN" and .baseRefName == $base and .isCrossRepository == false' <<<"$pr_view" >/dev/null ||
-		die 1 "expected an open PR in this repository targeting $branch"
-	check_merge_policy --commit "$oid"
-	maestro_checked_head=$(jq -r .headRefOid <<<"$pr_view")
-	check_setup "$branch" "$oid" "$maestro_checked_head"
-	enforce_merge_rules
+	printf '%s %s\n' "$branch" "$checked"
 }

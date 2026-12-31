@@ -113,7 +113,7 @@ maestro_rest_merge() {
 		branch=$(gh api "$maestro_repo/pulls/$n" | jq -er '
 			select(.head.repo.id != null and .head.repo.id == .base.repo.id and .head.ref != .base.ref)
 			| .head.ref | split("/") | map(@uri) | join("/")') || return
-		enforce_merge_rules
+		check_merge_policy --base "$4"
 	fi
 	result=$(gh api -X PUT "$maestro_repo/pulls/$n/merge" -f "sha=$sha" -f merge_method=merge) || return
 	jq -e '.merged == true' <<<"$result" >/dev/null || { echo "$result" >&2; return 1; }
@@ -128,14 +128,15 @@ maestro_pr() (
 	set -o pipefail
 	maestro_pin_github pr || return
 	[[ $# -gt 0 ]] || { echo 'usage: pr.sh view|list|create|edit|diff|checks|merge ...' >&2; return 2; }
-	local arg url number repo value='' ambiguous=''
+	local arg url number repo value='' ambiguous='' merge_base=''
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
 	for arg in "$@"; do
 		if [[ ( $1 == create || $1 == edit ) && ( $value == --title || $value == -t || $value == --body || $value == -b ) ]]; then
 			value=
 			continue
 		fi
-		if [[ $1 == edit && $arg == -m?* ]]; then
+		if [[ $1 == edit && $arg == -m?* ]] ||
+			[[ $1 == create && ( $arg =~ ^-[defw]+$ || $arg =~ ^-[defw]*[aBbFHlmprtT].+ ) ]]; then
 			value=''
 			ambiguous=''
 			continue
@@ -169,6 +170,7 @@ maestro_pr() (
 		--add-reviewer | --remove-reviewer | --attach | --milestone | --match-head-commit | --author-email | -A | --subject)
 			[[ -n $ambiguous ]] || value=$arg ;;
 		--*=* | -[bBtF]?* | --remove-milestone | --draft | --fill | -f | --fill-first | --fill-verbose | \
+		--dry-run | --no-maintainer-edit | --editor | --web | \
 		--merge | --squash | --rebase | --delete-branch | --auto | --admin | --disable-auto | -d | -s | -r)
 			ambiguous= ;;
 		-m) if [[ $1 == merge ]]; then ambiguous=; elif [[ -z $ambiguous ]]; then value=1; fi ;;
@@ -181,7 +183,8 @@ maestro_pr() (
 		die() { echo "pr.sh: $2" >&2; exit "$1"; }
 		source "$maestro_scripts/../../maestro-qa-lead/scripts/merge-policy.sh" || return
 		local maestro_checked_head=''
-		check_pr_merge "$2" "$maestro_scripts" || return
+		merge_base=$(check_pr_merge "$2" "$maestro_scripts") || return
+		read -r merge_base maestro_checked_head <<<"$merge_base"
 		if [[ -n $maestro_checked_head ]]; then
 			value=''
 			for arg in "$@"; do
@@ -269,7 +272,7 @@ maestro_pr() (
 			gh api "$maestro_repo/pulls/$n" -H 'Accept: application/vnd.github.diff'
 		fi ;;
 	checks) maestro_rest_checks "$n" "$required" ;;
-	merge) maestro_rest_merge "$n" "$sha" "$delete" ;;
+	merge) maestro_rest_merge "$n" "$sha" "$delete" "$merge_base" ;;
 	*) return 2 ;;
 	esac
 )
