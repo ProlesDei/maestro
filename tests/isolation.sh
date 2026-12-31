@@ -349,6 +349,9 @@ echo 'ok: both reports pin the settings remote and reject a conflicting GH_REPO 
 	git -C ../source commit -qam allow
 	git -C ../source checkout -q stable
 	for mode in graphql rest; do
+		rm -f "$tmp/called"
+		MAESTRO_GH_MODE=$mode expect 10 bash "$wp/pr.sh" merge 21 --merge -b --body --repo=team/other
+		[[ ! -e $tmp/called && ! -e $tmp/merged ]]
 		MAESTRO_GH_MODE=$mode expect 0 bash "$wp/pr.sh" merge "https://$FORGE/team/origin/pull/21" --merge --match-head-commit "$stable"
 		[[ -e $tmp/merged && ! -e $tmp/wrong ]]
 		rm "$tmp/merged"

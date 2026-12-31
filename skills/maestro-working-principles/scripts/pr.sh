@@ -130,17 +130,23 @@ maestro_pr() (
 	local arg url number repo value=
 	[[ $1 != -* ]] || { echo 'pr.sh: specify the operation first' >&2; return 10; }
 	for arg in "$@"; do
-		if [[ -n $value ]]; then value=; continue; fi
-		case $arg in
-		--title | --body | --body-file | --base | --head | --state | --limit | --json | --jq | -q | --add-label | --remove-label | --match-head-commit)
-			value=1; continue ;;
-		-t) value=1; continue ;;
-		-t?*) [[ $1 != create && $1 != edit ]] || continue ;;
-		esac
 		if [[ $arg == --repo || $arg == --repo=* || $arg =~ ^-[a-zA-Z]*R ]]; then
+			if [[ -n $value && $arg == -R?* && $arg != -R=* && $arg != */* ]]; then
+				value=
+				continue
+			fi
+			if [[ $arg == -t?* && ( $1 == create || $1 == edit ) ]]; then
+				value=
+				continue
+			fi
 			echo 'pr.sh: repository overrides are not allowed' >&2
 			return 10
 		fi
+		if [[ -n $value ]]; then value=; continue; fi
+		case $arg in
+		--title | -t | --body | -b | --body-file | -F | --base | --head | --state | --limit | --json | --jq | -q | --add-label | --remove-label | --match-head-commit)
+			value=1; continue ;;
+		esac
 		if [[ $1 != create && $arg =~ ^[[:alpha:]]+:// ]]; then
 			url=$(printf '%s' "${arg%/}" | tr '[:upper:]' '[:lower:]')
 			repo=$(printf '%s/%s' "${GH_HOST-}" "${GH_REPO-}" | tr '[:upper:]' '[:lower:]')
