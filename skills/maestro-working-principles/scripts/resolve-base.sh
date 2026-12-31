@@ -193,10 +193,14 @@ see_default() {
 }
 
 fetch_tip() {
-	git symbolic-ref -q "refs/remotes/$base_remote/$1" >/dev/null 2>&1 && base_fail "$base_remote/$1 is a symbolic ref"
-	GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" \
-		"+refs/heads/$1:refs/remotes/$base_remote/$1" >/dev/null 2>&1 </dev/null ||
-		base_fail "can't fetch $base_remote/$1 to read its settings; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
+	local attempt
+	for attempt in 0 1 2 3 4 5; do
+		[ "$attempt" = 0 ] || sleep "0.0$((RANDOM % 9 + 1))"
+		git symbolic-ref -q "refs/remotes/$base_remote/$1" >/dev/null 2>&1 && base_fail "$base_remote/$1 is a symbolic ref"
+		GIT_TERMINAL_PROMPT=0 git fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$base_remote" \
+			"+refs/heads/$1:refs/remotes/$base_remote/$1" >/dev/null 2>&1 </dev/null && return 0
+	done
+	base_fail "can't fetch $base_remote/$1 to read its settings; run git fetch $base_remote $1:refs/remotes/$base_remote/$1"
 }
 
 emit_base() {

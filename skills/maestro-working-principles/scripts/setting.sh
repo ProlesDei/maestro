@@ -96,6 +96,7 @@ elif [ -n "$file" ]; then
 	read_file "$file"
 else
 	mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	if [[ -z $mainwt && ( $cmd == rules || $cmd == get ) ]]; then fail 'run inside a git repository'; fi
 	tip=''
 	if [ -n "$commit" ]; then
 		git cat-file -e "$commit^{commit}" 2>/dev/null || fail "can't read base commit"
@@ -114,6 +115,9 @@ else
 		[ "$cmd$keys" != 'get;Screen proof;' ] || offline=--offline-if-absent
 		found=$(resolve_base "$mode" "$offline") || exit 9
 		[ -n "$found" ] || none
+		if [[ $cmd == check && -f $mainwt/$conf ]] && [[ -n $(git -C "$mainwt" status --porcelain -- "$conf") ]]; then
+			echo "setting: uncommitted $conf is not in use for project rules" >&2
+		fi
 		base=${found%% *}
 		[ "$mode" = --settings ] || tip=${found#* }
 	elif [ "$mode" = --rules ] && [ "$cmd" != check ]; then

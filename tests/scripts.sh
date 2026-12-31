@@ -8,6 +8,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 gate=$repo/skills/maestro-working-principles/scripts/gate.sh
 prep=$repo/skills/maestro-code-review/scripts/review-prep.sh
 s=$(mktemp -d)
+s=$(cd "$s" && pwd -P)
 trap 'rm -rf "$s"' EXIT
 export HOME=$s GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export TMPDIR=$s/tmp
