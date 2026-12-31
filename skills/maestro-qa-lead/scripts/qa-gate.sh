@@ -35,7 +35,7 @@ case $final in yes | no) ;; *) die 2 "final_round must be yes or no; $usage" ;; 
 here=$(dirname -- "${BASH_SOURCE[0]}")
 bash "$here/../../maestro-working-principles/scripts/on-github.sh" qa-gate || exit
 
-settings_error='' parallel=no from='the agent notes say'
+parallel=no from='the agent notes say'
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
 mainwt=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.md"; do
@@ -47,8 +47,8 @@ for f in "$mainwt/AGENTS.md" "$mainwt/CLAUDE.md" "$top/AGENTS.md" "$top/CLAUDE.m
 	break
 done
 if ! found=$(bash "$here/../../maestro-working-principles/scripts/setting.sh" lines 'Parallel QA'); then
-	settings_error=1 parallel=no
-	final=no
+	echo "qa_start=blocked: cannot read project settings"
+	exit 6
 elif [ -n "$found" ]; then
 	values() { sed -n 's/^Parallel QA: //p' | awk '{ print tolower($1) }' | sort -u; }
 	file=$(printf '%s\n' "${found%%"# agent notes"*}" | values)
@@ -66,10 +66,6 @@ out=$(WAIT_REVIEW_INTERVAL=0 bash "$here/wait-review.sh" "$pr" "$head" --timeout
 rc=$?
 case $rc:$out in
 "0:wait-review: GO at $head: "*)
-	if [ -n "$settings_error" ]; then
-		echo "qa_start=wait: fix the settings error before QA"
-		exit 3
-	fi
 	echo "qa_start=go: ${out#"wait-review: GO at $head: "}"
 	exit 0
 	;;
