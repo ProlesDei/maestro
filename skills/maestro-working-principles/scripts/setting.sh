@@ -162,9 +162,11 @@ parse="$base_decode"'
 		}
 		return r
 	}
+	function relative(k, v) { return k == "Production data" && v ~ /(^| )\.\.?\// }
 	function valid(k, v,    i, m, w) {
 		if (v ~ /[[:cntrl:]]/) return 0
 		if (index(";" legacy ";", ";" k ";") && v ~ /[\140\042\047]/) return 0
+		if (relative(k, v)) return 0
 		if (k == "Settings format") return v ~ /^[12]$/
 		if (k == "Project") return v ~ /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
 		if (k == "Tests per change") return v == "required" || v == "asked"
@@ -193,7 +195,7 @@ parse="$base_decode"'
 			}
 			if (!added && index(";" project ";", ";" k ";")) added = NR
 			if (v == "") bad(";" k ";", NR, k " has no value")
-			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k (k == "Check" ? ", use one Check line per command" : ""))
+			else if (!valid(k, v)) bad(";" k ";", NR, "bad value for " k (k == "Check" ? ", use one Check line per command" : relative(k, v) ? ", use absolute file paths" : ""))
 			else if ((k in seen) && !(k in list)) bad(";" k ";", NR, k " is already set on line " seen[k])
 			else {
 				if (k == "Base branch") v = decode_base(v)

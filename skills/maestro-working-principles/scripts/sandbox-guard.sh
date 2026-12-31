@@ -109,8 +109,18 @@ if [ ${#vars[@]} -gt 0 ] && [ ${#prod[@]} = 0 ]; then
 	exit 3
 fi
 
-machine_entries() {
-	local file=${XDG_CONFIG_HOME:-${HOME-}/.config}/maestro/production-data entry dir
+account_home() {
+	local uid entry
+	uid=$(id -u) || return 0
+	entry=$({ getent passwd "$uid" || id -P || grep "^[^:]*:[^:]*:$uid:" /etc/passwd; } 2>/dev/null) || return 0
+	entry=${entry%%$'\n'*}
+	entry=${entry%:*}
+	entry=${entry##*:}
+	case $entry in /*) printf '%s\n' "$entry" ;; esac
+}
+
+read_entries() {
+	local file=$1/maestro/production-data entry dir
 	if [[ ! -e $file && ! -L $file ]]; then
 		dir=${file%/*}
 		while [[ ! -e $dir && ! -L $dir && $dir != / && $dir != . ]]; do
@@ -127,6 +137,13 @@ machine_entries() {
 			[[ -z $entry ]] || prod+=("$entry")
 		done <"$file"
 	} || { say refused; exit 1; }
+}
+
+machine_entries() {
+	local config=${XDG_CONFIG_HOME:-${HOME-}/.config} account
+	account=$(account_home)
+	read_entries "$config"
+	[[ -z $account || $account/.config == "$config" ]] || read_entries "$account/.config"
 }
 machine_entries
 
@@ -309,32 +326,52 @@ has_token() { # the value holds the entry with no letter, digit, _ or - next to 
 }
 
 same_host() { # the value names the entry's host, and its path or one under it
-	V=$1 E=$2 awk 'function split_url(s, part,    i) {
-			sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
+	V=$1 E=$2 awk 'function split_url(s, part, hosts,    i, n) {
+			sub(/^[Jj][Dd][Bb][Cc]:/, "", s); sub(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "", s); sub(/[?#].*/, "", s)
 			i = index(s, "/"); if (i) { part[2] = substr(s, i); s = substr(s, 1, i - 1) } else part[2] = ""
-			sub(/^.*@/, "", s); sub(/:[0-9]*$/, "", s); sub(/\/+$/, "", part[2])
-			part[1] = tolower(s)
+			sub(/\/+$/, "", part[2])
+			n = split(tolower(s), hosts, ",")
+			for (i = 1; i <= n; i++) { sub(/^.*@/, "", hosts[i]); sub(/:[0-9]*$/, "", hosts[i]) }
+			return n
 		}
 		BEGIN {
-			split_url(ENVIRON["V"], v); split_url(ENVIRON["E"], e)
-			exit !(e[1] != "" && v[1] == e[1] && (e[2] == "" || v[2] == e[2] || index(v[2], e[2] "/") == 1))
+			vn = split_url(ENVIRON["V"], v, vhosts); en = split_url(ENVIRON["E"], e, ehosts)
+			if (e[2] != "" && v[2] != e[2] && index(v[2], e[2] "/") != 1) exit 1
+			for (i = 1; i <= en; i++) for (j = 1; j <= vn; j++)
+				if (ehosts[i] != "" && vhosts[j] == ehosts[i]) exit 0
+			exit 1
 		}'
 }
 
+reaches_entry() {
+	local path=$2
+	case $2 in
+		\~ | \~/*)
+			[ -z "$3" ] || path=$3${2#\~}
+			case " ${vars[*]} " in
+				*' HOME '*) ;;
+				*) if reaches "$1" "$2"; then return 0; fi ;;
+			esac
+			;;
+	esac
+	reaches "$1" "$path"
+}
+
 check_value() {
-	local name=$1 val=$2 k entry hit
+	local name=$1 val=$2 k entry hit account
 	if [ -z "$val" ]; then
 		say "unset $name"
 		bad=1
 		return
 	fi
+	account=$(account_home)
 	k=0
 	for entry in "${prod[@]}"; do
 		k=$((k + 1))
 		hit=
 		if has_token "$val" "$entry" || { ! entry_path "$entry" && same_host "$val" "$entry"; }; then
 			hit=1
-		elif { entry_path "$entry" || file_uri "$entry"; } && reaches "$val" "$entry"; then
+		elif { entry_path "$entry" || file_uri "$entry"; } && reaches_entry "$val" "$entry" "$account"; then
 			hit=1
 		fi
 		if [ -n "$hit" ]; then

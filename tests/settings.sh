@@ -65,6 +65,8 @@ Sandbox env: OK 1BAD|Sandbox env
 Production dta: /srv/x|Production data
 Production data: "/srv/x"|Production data
 Production data = /srv/x|Production data
+Production data: ./data/prod.db|Production data
+Production data: /srv/x ../data/prod.db|Production data
   # Round cap: 3|Round cap
 Settings format: one|Round cap
 Settings fromat: 2|Round cap
